@@ -272,9 +272,10 @@ For a new T4127 edition (January and July):
 
 1. Add the edition's tables (`rates/edNNN.rs`) and its tests; capture the PDOC cases until
    `bin/pdoc-due` reports nothing to capture.
-2. Bump `version` in `crates/payroll-ca/Cargo.toml` and `crates/payroll-ca-wasm/Cargo.toml`
-   (a new edition is a minor version while the crate is 0.x), and commit.
-3. `git tag v0.3.0 && git push origin main v0.3.0`.
+2. `bin/release minor` (a new edition is a minor version while the crate is 0.x; `patch` for
+   a fix). It bumps both crates, runs every check the release workflow runs, commits
+   "Release vX.Y.Z", tags it, and asks before pushing main and the tag. `--dry-run` runs the
+   checks and changes nothing; `--yes` pushes without asking.
 
 ### First release, and setting up trusted publishing
 

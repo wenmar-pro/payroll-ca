@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Cuts a release: bumps the version of both crates, runs every check the release workflow
+# runs, commits "Release vX.Y.Z", tags it, and (after asking) pushes main and the tag. The
+# pushed tag starts .github/workflows/release.yml, which publishes to crates.io and npm.
+# Usage: bin/release patch|minor|major|X.Y.Z [--dry-run] [--yes]
+#   --dry-run  bump and check, then put the files back: no commit, tag or push
+#   --yes      push without asking
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+die() {
+  echo "release: $*" >&2
+  exit 1
+}
+step() { printf '\n==> %s\n' "$*"; }
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; }
+
+bump="" dry=0 yes=0
+for a in "$@"; do
+  case $a in
+    --dry-run) dry=1 ;;
+    --yes | -y) yes=1 ;;
+    -h | --help) usage; exit 0 ;;
+    -*) die "unknown option $a" ;;
+    *) [ -z "$bump" ] || die "give one version argument"; bump=$a ;;
+  esac
+done
+[ -n "$bump" ] || { usage >&2; exit 1; }
+
+CRATES=(crates/payroll-ca/Cargo.toml crates/payroll-ca-wasm/Cargo.toml)
+version_of() { sed -n 's/^version = "\(.*\)"$/\1/p' "$1" | head -1; }
+
+current=$(version_of "${CRATES[0]}")
+other=$(version_of "${CRATES[1]}")
+[ "$current" = "$other" ] || die "crate versions differ: payroll-ca $current, payroll-ca-wasm $other"
+IFS=. read -r major minor patch <<<"$current"
+case $bump in
+  patch) new="$major.$minor.$((patch + 1))" ;;
+  minor) new="$major.$((minor + 1)).0" ;;
+  major) new="$((major + 1)).0.0" ;;
+  *)
+    [[ $bump =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not patch, minor, major or X.Y.Z: $bump"
+    new=$bump
+    ;;
+esac
+[ "$new" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)" = "$new" ] ||
+  die "$new is not newer than $current"
+tag="v$new"
+
+step "Preconditions"
+[ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die "not on main"
+if ! git diff --quiet || ! git diff --cached --quiet; then die "uncommitted changes; commit or stash them first"; fi
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already exists here"
+git fetch -q origin main --tags
+git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 && die "tag $tag already exists on origin"
+git merge-base --is-ancestor origin/main HEAD || die "main is behind origin/main; pull first"
+echo "main is clean and not behind origin; $current -> $new"
+
+# Until the release commit exists, any exit puts the version files back.
+committed=0
+restore() {
+  if [ "$committed" = 0 ]; then
+    git checkout -q -- Cargo.lock "${CRATES[@]}"
+  fi
+}
+trap restore EXIT
+
+step "Bump to $new"
+for f in "${CRATES[@]}"; do
+  sed -i "s/^version = \"$current\"\$/version = \"$new\"/" "$f"
+  [ "$(version_of "$f")" = "$new" ] || die "could not set the version in $f"
+done
+cargo update -q --workspace
+git --no-pager diff --stat
+
+step "Format";   cargo fmt --all --check
+step "Clippy";   cargo clippy -q --workspace --all-targets -- -D warnings
+step "Test"
+if ! out=$(cargo test -q --workspace 2>&1); then
+  grep -E "panicked|got .*expected|FAILED" <<<"$out" || echo "$out"
+  die "tests fail (cargo test --workspace)"
+fi
+echo "$(grep -c '^test result: ok' <<<"$out") test binaries pass"
+step "PDOC captures of the newest edition"
+cargo xtask pdoc-due --check | tail -1
+step "crates.io package"
+cargo publish -q -p payroll-ca --dry-run --allow-dirty
+echo "payroll-ca $new packages"
+step "WebAssembly build"
+if rustup target list --installed 2>/dev/null | grep -q '^wasm32-unknown-unknown$'; then
+  cargo build -q -p payroll-ca-wasm --target wasm32-unknown-unknown --release
+  echo "payroll-ca-wasm builds"
+else
+  echo "skipped: rustup target add wasm32-unknown-unknown (the release workflow builds it)"
+fi
+
+last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+changes=$(git log --no-merges --format='- %s' ${last:+"$last"..}HEAD)
+step "Changes since ${last:-the first commit}"
+echo "$changes"
+
+if [ "$dry" = 1 ]; then
+  step "Dry run: every check passed; the version files are put back"
+  exit 0
+fi
+
+step "Commit and tag $tag"
+git commit -q -m "Release $tag" -- Cargo.lock "${CRATES[@]}"
+committed=1
+git tag -a "$tag" -F - <<EOF
+payroll-ca $new
+
+Changes since ${last:-the first commit}:
+$changes
+EOF
+git --no-pager log --oneline -1
+
+if [ "$yes" != 1 ]; then
+  printf '\nPush main and %s to origin? This starts publishing to crates.io and npm. [y/N] ' "$tag"
+  read -r answer
+  if [[ ! $answer =~ ^[Yy]$ ]]; then
+    echo "Not pushed. Push later with:  git push --atomic origin main $tag"
+    echo "Or undo with:                 git tag -d $tag && git reset --keep HEAD~1"
+    exit 0
+  fi
+fi
+
+step "Push"
+git push --atomic origin main "$tag"
+echo
+echo "Released $tag: the release workflow is publishing it."
+if command -v gh >/dev/null; then
+  echo "Follow it with:  gh run watch \$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+fi
