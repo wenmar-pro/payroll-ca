@@ -308,10 +308,11 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay, provincial: bool) -> Result<Deduct
             p,
             c_reg,
             ei_reg,
-            Decimal::ZERO,
+            &[],
             Decimal::ZERO,
             max_base,
             at_max,
+            false,
         );
         let gross_annual = p * pay.gross_taxable;
         // K2Q's third term: P × IE × the QPIP rate, the maximum itself from the pay that
@@ -362,13 +363,23 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay, provincial: bool) -> Result<Deduct
                 p,
                 c_reg,
                 ei_reg,
-                (c - c_reg) + b1_cpp,
+                &[c - c_reg, b1_cpp],
                 (ei - ei_reg) + b1_ei,
                 max_base,
                 at_max,
+                true,
             );
             let (base_o, ei_o) = k2_bases(
-                cpp, ei_max, p, c_reg, ei_reg, b1_cpp, b1_ei, max_base, at_max,
+                cpp,
+                ei_max,
+                p,
+                c_reg,
+                ei_reg,
+                &[b1_cpp],
+                b1_ei,
+                max_base,
+                at_max,
+                true,
             );
             let gross = p * pay.gross_taxable;
             let (t1w, t2w) = federal_and_provincial(
@@ -455,9 +466,14 @@ struct RunValues {
     gross_annual: Decimal,
 }
 
-/// K2's base-CPP and EI amounts for the year: `p × c × (base/total)` plus `extra_cpp ×
-/// (base/total)`, and `p × ei` plus `extra_ei`, each capped at the year's maximum; from the pay
-/// that reaches a maximum on, the maximum itself (T4127 Chapter 4 note after K2, and PDOC).
+/// K2's base-CPP and EI amounts for the year: `p × c × (base/total)` plus each extra CPP amount
+/// `× (base/total)`, and `p × ei` plus the extra EI, each capped at the year's maximum; from the
+/// pay that reaches a maximum on, the maximum itself (T4127 Chapter 4 note after K2, and PDOC).
+///
+/// Rounding follows PDOC, which rounds differently on the two paths (probed 2026-12-07):
+/// - a regular pay rounds the annual base-CPP amount to cents (`cents(p × c × base/total)`);
+/// - the bonus method rounds per pay, as T4127's bonus example does:
+///   `p × cents(c × base/total) + Σ cents(extra × base/total)`.
 #[allow(clippy::too_many_arguments)]
 fn k2_bases(
     cpp: &CppRates,
@@ -465,16 +481,21 @@ fn k2_bases(
     p: Decimal,
     c: Decimal,
     ei: Decimal,
-    extra_cpp: Decimal,
+    extra_cpp: &[Decimal],
     extra_ei: Decimal,
     max_base: Decimal,
     at_max: (bool, bool),
+    bonus_rounding: bool,
 ) -> (Decimal, Decimal) {
     let ratio = cpp.base_rate / cpp.total_rate;
     let base = if at_max.0 {
         max_base
+    } else if bonus_rounding {
+        let extra: Decimal = extra_cpp.iter().map(|x| cents(x * ratio)).sum();
+        (p * cents(c * ratio) + extra).min(max_base)
     } else {
-        (p * c * ratio + extra_cpp * ratio).min(max_base)
+        let extra: Decimal = extra_cpp.iter().map(|x| x * ratio).sum();
+        cents((p * c * ratio + extra).min(max_base))
     };
     let ei_annual = if at_max.1 {
         ei_max
@@ -513,7 +534,7 @@ fn federal_and_provincial(
     let k2 = f.tagged(
         if quebec { "K2Q" } else { "K2" },
         tag,
-        cents(low_f * base_cpp_annual + low_f * ei_annual + low_f * qpip_annual),
+        cents(low_f * base_cpp_annual) + cents(low_f * ei_annual) + cents(low_f * qpip_annual),
     );
     let k3 = Decimal::ZERO;
     let cea_f = fed.cea.unwrap_or(Decimal::ZERO);
@@ -544,7 +565,7 @@ fn federal_and_provincial(
     let k2p = f.tagged(
         "K2P",
         tag,
-        cents(low_p * base_cpp_annual + low_p * ei_annual),
+        cents(low_p * base_cpp_annual) + cents(low_p * ei_annual),
     );
     let k4p = match jur_p.cea {
         Some(cea) => f.tagged("K4P", tag, cents((low_p * gross_annual).min(low_p * cea))),

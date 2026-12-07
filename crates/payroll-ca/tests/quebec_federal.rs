@@ -11,10 +11,11 @@
 //! A    = 52 × (800.00 − 7.33) = 41,218.84 (R = 0.14, K = 0)
 //! K1   = 0.14 × 16,879 = 2,363.06
 //! K2Q  = 0.14 × (52 × 46.16 × 0.053/0.063) + 0.14 × (52 × 10.32)
-//!        + 0.14 × (52 × 800.00 × 0.0043) = 382.88
+//!        + 0.14 × (52 × 800.00 × 0.0043), the annual base rounded and each product rounded,
+//!        as PDOC does: 2,019.3168 → 2,019.32; 282.70 + 75.13 + 25.04 = 382.87
 //! K4   = min(0.14 × 41,600, 0.14 × 1,540) = 215.60
-//! T3   = 0.14 × 41,218.84 − 2,363.06 − 382.88 − 215.60 = 2,809.0976 → 2,809.10
-//! T1   = 2,809.10 − 0.165 × 2,809.10 = 2,345.5985 → 2,345.60; per pay 45.11
+//! T3   = 0.14 × 41,218.84 − 2,363.06 − 382.87 − 215.60 = 2,809.1076 → 2,809.11
+//! T1   = 2,809.11 − 0.165 × 2,809.11 = 2,345.60685 → 2,345.61; per pay 45.108… → 45.11
 
 use chrono::NaiveDate;
 use payroll_ca::{Deductions, Error, Pay, Province, calculate, calculate_federal};
@@ -76,9 +77,9 @@ fn the_pdoc_capture_worked_by_hand() {
     assert_eq!(d.ei, dec!(10.32));
     assert_eq!(factor(&d, "F5Q"), dec!(7.33));
     assert_eq!(factor(&d, "A"), dec!(41218.84));
-    assert_eq!(factor(&d, "K2Q"), dec!(382.88));
-    assert_eq!(factor(&d, "T3"), dec!(2809.10));
-    assert_eq!(factor(&d, "T1"), dec!(2345.60));
+    assert_eq!(factor(&d, "K2Q"), dec!(382.87));
+    assert_eq!(factor(&d, "T3"), dec!(2809.11));
+    assert_eq!(factor(&d, "T1"), dec!(2345.61));
     assert_eq!(d.qpip, dec!(3.44));
     assert_eq!(d.employer_qpip, dec!(4.82));
     assert_eq!(d.employer_cpp, dec!(46.16));

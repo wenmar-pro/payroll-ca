@@ -49,11 +49,11 @@ fn factor(d: &payroll_ca::Deductions, name: &str) -> Decimal {
 /// Ontario biweekly 2,400.00 with RPP 100.00 and union dues 20.00 (F5A = 22.65 as in
 /// tests/ontario_case.rs):
 ///   A  = 26 × (2,400.00 − 100.00 − 0 − 22.65 − 20.00) − 0 = 26 × 2,257.35 = 58,691.10
-///   T3 = 0.205 × 58,691.10 − 3,804 − 2,303.28 − 550.57 − 210.14 = 5,163.6855 → 5,163.69
-///   federal = 5,163.69 / 26 = 198.603… → 198.60
-///   T4 = 0.0915 × 58,691.10 − 2,210 − 655.94 − 198.60 = 2,305.69565 → 2,305.70
+///   T3 = 0.205 × 58,691.10 − 3,804 − 2,303.28 − 550.58 − 210.14 = 5,163.6755 → 5,163.68
+///   federal = 5,163.68 / 26 = 198.603… → 198.60
+///   T4 = 0.0915 × 58,691.10 − 2,210 − 655.94 − 198.59 = 2,305.70565 → 2,305.71
 ///   V1 = 0; V2 = min(600, 450 + 0.25 × 10,691.10) = 600.00; S = 0 (2 × 300 < T4)
-///   T2 = 2,905.70; provincial = 2,905.70 / 26 = 111.757… → 111.76
+///   T2 = 2,905.71; provincial = 2,905.71 / 26 = 111.758… → 111.76
 /// CPP and EI do not change (F and U1 lower taxable income only).
 #[test]
 fn rpp_and_union_dues_lower_annual_taxable_income() {
@@ -62,8 +62,8 @@ fn rpp_and_union_dues_lower_annual_taxable_income() {
     p.union_dues = dec!(20.00);
     let d = calculate(&p).unwrap();
     assert_eq!(factor(&d, "A"), dec!(58691.10));
-    assert_eq!(factor(&d, "T3"), dec!(5163.69));
-    assert_eq!(factor(&d, "T4"), dec!(2305.70));
+    assert_eq!(factor(&d, "T3"), dec!(5163.68));
+    assert_eq!(factor(&d, "T4"), dec!(2305.71));
     assert_eq!(d.federal_tax, dec!(198.60));
     assert_eq!(d.provincial_tax, dec!(111.76));
     assert_eq!(d.cpp, dec!(134.79));
@@ -83,8 +83,8 @@ fn support_is_subtracted_like_rpp() {
 }
 
 /// HD is annual: A = 58,691.10 − 2,000.00 = 56,691.10, now in the 14% federal bracket:
-///   T3 = 0.14 × 56,691.10 − 2,303.28 − 550.57 − 210.14 = 4,872.764 → 4,872.76; / 26 → 187.41
-///   T4 = 0.0915 × 56,691.10 − 3,064.54 = 2,122.69565 → 2,122.70; T2 = 2,722.70; / 26 → 104.72
+///   T3 = 0.14 × 56,691.10 − 2,303.28 − 550.58 − 210.14 = 4,872.754 → 4,872.75; / 26 → 187.41
+///   T4 = 0.0915 × 56,691.10 − 3,064.53 = 2,122.70565 → 2,122.71; T2 = 2,722.71; / 26 → 104.72
 #[test]
 fn the_prescribed_zone_deduction_is_annual() {
     let mut p = pay(26, dec!(2400.00), dec!(2400.00));
@@ -102,11 +102,13 @@ fn the_prescribed_zone_deduction_is_annual() {
 ///   C = 0.0595 × (3,500 − 67.30) = 204.25; C without B = 0.0595 × (1,000 − 67.30) = 55.50
 ///   F5 = 34.33; F5A = 9.81; F5B = 24.52
 ///   Step 1 A = 55,450.76; Step 2 A = 52,975.28 (T4127's figures)
-///   The crate's K2 keeps its terms unrounded: 491.65 and 468.62 (T4127: 491.63, 468.60, after
-///   rounding each base-CPP product), so T1 = 4,758.04 and 4,434.50 (T4127: 4,758.06, 4,434.52)
-///   TB (federal) = 323.54, as T4127.
-/// The regular pay: A = 52 × (1,000 − 9.81) = 51,489.88; K2 = 0.14 × (52 × 55.50 × 0.0495/0.0595)
-///   + 0.14 × 52 × 16.30 = 454.80; T3 = 0.14 × 51,489.88 − 2,303.28 − 454.80 − 210.14 = 4,240.36;
+///   K2 rounds each base-CPP product per pay, as T4127 and PDOC do on the bonus path:
+///   K2 with B = 491.63, without B = 468.60; T1 = 4,758.06 and 4,434.52; TB (federal) = 323.54,
+///   all as T4127.
+/// The regular pay rounds the annual base-CPP amount instead (PDOC):
+///   A = 52 × (1,000 − 9.81) = 51,489.88; 52 × 55.50 × 0.0495/0.0595 = 2,400.958 → 2,400.96;
+///   K2 = 0.14 × 2,400.96 = 336.1344 → 336.13, + 0.14 × 52 × 16.30 = 118.664 → 118.66; = 454.79
+///   T3 = 0.14 × 51,489.88 − 2,303.28 − 454.79 − 210.14 = 4,240.3732 → 4,240.37
 ///     / 52 = 81.545… → 81.55. Federal tax for the pay = 81.55 + 323.54 = 405.09.
 #[test]
 fn t4127_regular_bonus_example() {
@@ -124,10 +126,10 @@ fn t4127_regular_bonus_example() {
     assert_eq!(factor(&d, "A"), dec!(51489.88));
     assert_eq!(factor(&d, "A with B"), dec!(55450.76));
     assert_eq!(factor(&d, "A without B"), dec!(52975.28));
-    assert_eq!(factor(&d, "K2 with B"), dec!(491.65));
-    assert_eq!(factor(&d, "K2 without B"), dec!(468.62));
-    assert_eq!(factor(&d, "T1 with B"), dec!(4758.04));
-    assert_eq!(factor(&d, "T1 without B"), dec!(4434.50));
+    assert_eq!(factor(&d, "K2 with B"), dec!(491.63));
+    assert_eq!(factor(&d, "K2 without B"), dec!(468.60));
+    assert_eq!(factor(&d, "T1 with B"), dec!(4758.06));
+    assert_eq!(factor(&d, "T1 without B"), dec!(4434.52));
     assert_eq!(d.bonus_federal_tax, dec!(323.54), "TB, federal");
     assert_eq!(d.federal_tax, dec!(405.09), "regular 81.55 + TB 323.54");
     assert!(d.bonus_provincial_tax > dec!(0));
@@ -177,4 +179,30 @@ fn negative_new_inputs_are_errors() {
         set(&mut p);
         assert!(calculate(&p).is_err());
     }
+}
+
+/// T4127's 2027 bonus example (weekly 1,000.00, bonus 2,500.00, B1 1,500.00, F5BYTD 14.60) in
+/// Ontario with claim code 1, run in PDOC on 2026-12-07: regular federal 80.54, provincial 45.60;
+/// on the bonus federal 324.21 (T4127: 4,706.77 − 4,382.56), provincial 134.42; CPP 197.38,
+/// EI 57.40. K2 with B = 477.68 and without B = 455.32, as T4127 prints.
+#[test]
+fn t4127_2027_bonus_example_matches_pdoc() {
+    let mut p = pay(52, dec!(1000.00), dec!(3500.00));
+    p.pay_date = NaiveDate::from_ymd_opt(2027, 1, 15).unwrap();
+    p.federal_claim = dec!(16879.00);
+    p.provincial_claim = dec!(13261.00);
+    p.bonus = dec!(2500.00);
+    p.ytd_bonus = dec!(1500.00);
+    p.ytd_bonus_cpp_additional = dec!(14.60);
+    let d = calculate(&p).unwrap();
+    assert_eq!(factor(&d, "K2 with B"), dec!(477.68));
+    assert_eq!(factor(&d, "K2 without B"), dec!(455.32));
+    assert_eq!(factor(&d, "T1 with B"), dec!(4706.77));
+    assert_eq!(factor(&d, "T1 without B"), dec!(4382.56));
+    assert_eq!(d.bonus_federal_tax, dec!(324.21));
+    assert_eq!(d.bonus_provincial_tax, dec!(134.42));
+    assert_eq!(d.federal_tax - d.bonus_federal_tax, dec!(80.54));
+    assert_eq!(d.provincial_tax - d.bonus_provincial_tax, dec!(45.60));
+    assert_eq!(d.cpp, dec!(197.38));
+    assert_eq!(d.ei, dec!(57.40));
 }
