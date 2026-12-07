@@ -73,6 +73,13 @@ fn pay_2027(province: Province, gross: Decimal) -> Pay {
         ei_exempt: false,
         birth_date: None,
         additional_tax: dec!(0),
+        rpp_rrsp: dec!(0),
+        support: dec!(0),
+        union_dues: dec!(0),
+        prescribed_zone: dec!(0),
+        bonus: dec!(0),
+        ytd_bonus: dec!(0),
+        ytd_bonus_cpp_additional: dec!(0),
     }
 }
 

@@ -16,8 +16,11 @@ The crate is a Rust library. It does no I/O. It computes, for one pay:
 
 - federal income tax and provincial or territorial income tax (every province and
   territory except Quebec, including Ontario surtax and Health Premium, and the Ontario
-  and British Columbia tax reductions);
-- employee CPP (base and first additional), CPP2 (second additional) and EI premiums;
+  and British Columbia tax reductions), including the tax on a bonus or other
+  non-periodic payment, by T4127's regular bonus calculation;
+- employee CPP (base and first additional), CPP2 (second additional) and EI premiums,
+  with RPP/RRSP (F), support (F2), union dues (U1) and the prescribed-zone deduction
+  (HD) lowering taxable income;
 - the employer's matching CPP, CPP2 and 1.4 times the employee EI premium.
 
 Every named T4127 factor used in a calculation is returned, so a result can be explained.
@@ -47,6 +50,15 @@ const deductions = calculate({
   ei_exempt: false,
   birth_date: null,                // "YYYY-MM-DD" or null (CPP applies all year)
   additional_tax: "0.00",          // L: additional tax per pay from TD1
+  rpp_rrsp: "0.00",                // F: RPP/RRSP/PRPP/RCA deducted from this pay
+  support: "0.00",                 // F2: alimony or maintenance (pre-1997 document)
+  union_dues: "0.00",              // U1: union dues
+  prescribed_zone: "0.00",         // HD: annual prescribed-zone deduction (Form TD1)
+  bonus: "0.00",                   // B: non-periodic payment in this pay, taxed by the
+                                   //     bonus method; not in gross_taxable, included in
+                                   //     pensionable and insurable
+  ytd_bonus: "0.00",               // B1: non-periodic payments earlier this year
+  ytd_bonus_cpp_additional: "0.00" // F5BYTD: CPP additional deducted from ytd_bonus
 });
 
 deductions.federal_tax;   // decimal string
@@ -57,17 +69,21 @@ edition();                // newest edition held: "124 (2027-01-01 to 2027-12-31
 edition_for("2026-12-31"); // edition used for that pay date: "123 (2026-07-01 to 2026-12-31)"
 ```
 
+Fields after `additional_tax` may be left out (zero).
+
 `calculate` throws an `Error` whose message says why: an unknown province, Quebec, invalid
 input, or a pay date that no edition covers. Input field names are exactly the snake_case names
 above. Output fields are `federal_tax`, `provincial_tax`, `total_tax`, `cpp`, `cpp2`, `ei`,
-`employer_cpp`, `employer_cpp2`, `employer_ei` (all decimal strings) and `factors`.
+`employer_cpp`, `employer_cpp2`, `employer_ei`, `bonus_federal_tax` and `bonus_provincial_tax`
+(all decimal strings) and `factors`.
 
 The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
 
 ## Scope and limits
 
-- **Option 1 only.** Option 2 (cumulative averaging) and the commission and bonus
-  (non-periodic payment) methods are not implemented.
+- **Option 1 only.** Option 2 (cumulative averaging) is not implemented, and neither are
+  the commission method and the optional year-to-date bonus method; a bonus is taxed by
+  the regular bonus calculation.
 - **Quebec is not supported.** `Province::parse("QC")` returns `Error::QuebecNotSupported`.
   Quebec's provincial tax and QPP are administered by Revenu Québec.
 - **Rate sets.** The 123rd (2026-07-01 to 2026-12-31) and 124th (2027-01-01 to 2027-12-31)
@@ -75,13 +91,10 @@ The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
   older tables. A mid-year 2027 edition, if CRA issues one, needs a crate update.
 - **Proposed changes.** CRA publishes some changes "if enacted as proposed". The crate follows
   T4127 as published; if legislation differs, CRA issues a new edition and the crate follows it.
-- **Inputs not modelled.** Factors F, F1 to F4, U1, HD, K3, LCF and LCP (RPP and RRSP
-  deductions, union dues, prescribed-zone and other credits, labour-sponsored credits)
-  and Y (Ontario dependants) are treated as zero. Claim code E (T = 0) is not represented;
-  pass the claim amounts instead of codes. When no TD1 is on file, the BPAF and BPAMB
-  formulas give TC and Manitoba's TCP: `rates::rate_set_for(date)?.federal_basic_personal_amount(ni)`
-  and `.manitoba_basic_personal_amount(ni)` (Yukon's BPAYT equals BPAF). Other provinces use
-  `basic_amount` of `set.province(p)`.
+- **Inputs not modelled.** F1, F3, F4, K3, LCF, LCP and Y are treated as zero. A bonus paid
+  with no regular pay annualizes I = 0 (T4127 says to use the most recent I; pass the bonus
+  with a regular pay). Claim code E is not represented; pass the claim amounts instead of
+  codes.
 - **Indexing claims at the new year.** A TD1 claim from an earlier year is the caller's to
   index (T4127 Chapter 2, Option 1 indexing) or to replace with a new TD1; the crate uses the
   claim amounts it is given.
@@ -135,6 +148,15 @@ let pay = Pay {
     ei_exempt: false,
     birth_date: None,
     additional_tax: dec!(0),
+    rpp_rrsp: dec!(0),             // F: RPP/RRSP/PRPP/RCA deducted from this pay
+    support: dec!(0),              // F2: alimony or maintenance (pre-1997 document)
+    union_dues: dec!(0),           // U1: union dues
+    prescribed_zone: dec!(0),      // HD: annual prescribed-zone deduction (Form TD1)
+    bonus: dec!(0),                // B: non-periodic payment in this pay, taxed by the
+                                   // bonus method; not in gross_taxable, included in
+                                   // pensionable and insurable
+    ytd_bonus: dec!(0),            // B1: non-periodic payments earlier this year
+    ytd_bonus_cpp_additional: dec!(0), // F5BYTD: CPP additional deducted from ytd_bonus
 };
 let deductions = calculate(&pay)?;
 // federal_tax 217.49, provincial_tax 120.66, cpp 130.26, cpp2 0.00, ei 39.36
@@ -149,7 +171,9 @@ let deductions = calculate(&pay)?;
 Money is `rust_decimal::Decimal`; the crate never uses floating point. Each named factor
 (C, C2, F5, A, the K's, T3, T4, V1, V2, S, T2) is rounded to cents, half up, at the point the
 text and its worked examples round it. Rate ratios and products inside a formula are not
-rounded. The CPP basic exemption per pay is truncated to cents (T4127 Chapter 1).
+rounded. The CPP basic exemption per pay is truncated to cents (T4127 Chapter 1). K2's terms
+are not rounded before they are summed; T4127's bonus example rounds them, which moves its
+T1 by two cents and leaves TB (323.54) the same.
 
 ## Tests
 

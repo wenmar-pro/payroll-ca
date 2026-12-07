@@ -9,7 +9,8 @@ use wasm_bindgen::prelude::*;
 ///
 /// `pay` is an object with the fields of `Pay` (see the README). The result is an object
 /// with `federal_tax`, `provincial_tax`, `total_tax`, `cpp`, `cpp2`, `ei`, `employer_cpp`,
-/// `employer_cpp2`, `employer_ei` (decimal strings) and `factors` (`[name, value]` pairs).
+/// `employer_cpp2`, `employer_ei`, `bonus_federal_tax`, `bonus_provincial_tax` (decimal
+/// strings) and `factors` (`[name, value]` pairs).
 /// Invalid input, Quebec, and dates outside the edition throw an error with the message.
 #[wasm_bindgen]
 pub fn calculate(pay: JsValue) -> Result<JsValue, JsError> {

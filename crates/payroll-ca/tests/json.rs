@@ -23,6 +23,13 @@ fn ontario_pay() -> Pay {
         ei_exempt: false,
         birth_date: None,
         additional_tax: dec!(0),
+        rpp_rrsp: dec!(0),
+        support: dec!(0),
+        union_dues: dec!(0),
+        prescribed_zone: dec!(0),
+        bonus: dec!(0),
+        ytd_bonus: dec!(0),
+        ytd_bonus_cpp_additional: dec!(0),
     }
 }
 
@@ -42,6 +49,8 @@ fn a_pay_is_snake_case_with_string_decimals_and_codes() {
     assert_eq!(value["periods_per_year"], 26);
     assert_eq!(value["gross_taxable"], "2400.00");
     assert_eq!(value["federal_claim"], "16452.00");
+    assert_eq!(value["rpp_rrsp"], "0");
+    assert_eq!(value["ytd_bonus_cpp_additional"], "0");
     assert_eq!(value["birth_date"], serde_json::Value::Null);
     assert_eq!(value["cpp_exempt"], false);
 }
@@ -62,6 +71,7 @@ fn a_json_pay_calculates_the_same_deductions() {
     let out = serde_json::to_value(&deductions).expect("serialize");
     assert_eq!(out["cpp"], "134.79");
     assert_eq!(out["ei"], "39.12");
+    assert_eq!(out["bonus_federal_tax"], "0");
     assert!(out["factors"].is_array());
 }
 

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use chrono::NaiveDate;
 use payroll_ca::{Pay, Province, calculate, rates};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, dec};
 
 const COLUMNS: usize = 24;
 
@@ -73,6 +73,13 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
             Some(date(f[15])?)
         },
         additional_tax: amount(f[16])?,
+        rpp_rrsp: dec!(0),
+        support: dec!(0),
+        union_dues: dec!(0),
+        prescribed_zone: dec!(0),
+        bonus: dec!(0),
+        ytd_bonus: dec!(0),
+        ytd_bonus_cpp_additional: dec!(0),
     };
     let expected = Expected {
         federal: amount(f[17])?,

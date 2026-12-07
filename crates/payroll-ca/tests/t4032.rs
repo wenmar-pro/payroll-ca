@@ -91,6 +91,13 @@ fn every_t4032_row_matches_the_engine() {
                     ei_exempt: false,
                     birth_date: None,
                     additional_tax: Decimal::ZERO,
+                    rpp_rrsp: Decimal::ZERO,
+                    support: Decimal::ZERO,
+                    union_dues: Decimal::ZERO,
+                    prescribed_zone: Decimal::ZERO,
+                    bonus: Decimal::ZERO,
+                    ytd_bonus: Decimal::ZERO,
+                    ytd_bonus_cpp_additional: Decimal::ZERO,
                 })
                 .expect("calculates");
                 let got = nickel(if table == "federal" {

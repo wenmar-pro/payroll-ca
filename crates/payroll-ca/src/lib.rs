@@ -68,7 +68,7 @@ pub struct Pay {
     /// Pay periods in the year (P): 52 or 53, 26 or 27, 24, 12, 1, 10, 13, 22, or any
     /// other number from 1 to 366 that T4127 allows.
     pub periods_per_year: u32,
-    /// I: gross taxable remuneration for this pay (no bonuses or retroactive pay).
+    /// I: gross taxable remuneration for this pay, without the bonus (`bonus` is B).
     pub gross_taxable: Decimal,
     /// PI: pensionable earnings for this pay.
     pub pensionable: Decimal,
@@ -95,6 +95,33 @@ pub struct Pay {
     pub birth_date: Option<NaiveDate>,
     /// L: additional tax per pay requested on Form TD1.
     pub additional_tax: Decimal,
+    /// F: RPP, RRSP, PRPP or RCA contributions deducted from this pay. Lowers taxable income
+    /// only (not pensionable or insurable earnings).
+    #[serde(default)]
+    pub rpp_rrsp: Decimal,
+    /// F2: alimony or maintenance deducted from this pay under a legal document dated before
+    /// May 1, 1997.
+    #[serde(default)]
+    pub support: Decimal,
+    /// U1: union dues deducted from this pay.
+    #[serde(default)]
+    pub union_dues: Decimal,
+    /// HD: annual deduction for living in a prescribed zone (Form TD1). A yearly amount,
+    /// subtracted once from A.
+    #[serde(default)]
+    pub prescribed_zone: Decimal,
+    /// B: bonus, retroactive pay increase or other non-periodic payment in this pay, taxed by
+    /// T4127's regular bonus calculation. Not part of `gross_taxable`; include it in
+    /// `pensionable` and `insurable` when it is pensionable and insurable.
+    #[serde(default)]
+    pub bonus: Decimal,
+    /// B1: non-periodic payments earlier this year.
+    #[serde(default)]
+    pub ytd_bonus: Decimal,
+    /// F5BYTD: CPP additional contributions deducted from `ytd_bonus` (the `F5B` factor of the
+    /// earlier pays).
+    #[serde(default)]
+    pub ytd_bonus_cpp_additional: Decimal,
 }
 
 /// The deductions for one pay. `cpp` is the employee's base plus first additional CPP
@@ -111,6 +138,12 @@ pub struct Deductions {
     pub employer_cpp: Decimal,
     pub employer_cpp2: Decimal,
     pub employer_ei: Decimal,
+    /// The tax on `Pay::bonus` (TB), federal and provincial parts. Already included in
+    /// `federal_tax`, `provincial_tax` and `total_tax`; zero without a bonus.
+    #[serde(default)]
+    pub bonus_federal_tax: Decimal,
+    #[serde(default)]
+    pub bonus_provincial_tax: Decimal,
     /// Every named T4127 factor used, with the value used (after rounding), in order.
     pub factors: Vec<(String, Decimal)>,
 }

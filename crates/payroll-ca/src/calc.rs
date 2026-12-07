@@ -61,6 +61,13 @@ fn validate(pay: &Pay) -> Result<(), Error> {
         ("ytd_ei", pay.ytd_ei),
         ("ytd_pensionable", pay.ytd_pensionable),
         ("additional_tax", pay.additional_tax),
+        ("rpp_rrsp", pay.rpp_rrsp),
+        ("support", pay.support),
+        ("union_dues", pay.union_dues),
+        ("prescribed_zone", pay.prescribed_zone),
+        ("bonus", pay.bonus),
+        ("ytd_bonus", pay.ytd_bonus),
+        ("ytd_bonus_cpp_additional", pay.ytd_bonus_cpp_additional),
     ];
     for (name, value) in amounts {
         if value < Decimal::ZERO {
@@ -91,6 +98,11 @@ impl Factors {
         self.0.push((name.to_string(), value));
         value
     }
+
+    /// `put` under `name` + `tag` (`""` for the pay, `" with B"` / `" without B"` for TB).
+    fn tagged(&mut self, name: &str, tag: &str, value: Decimal) -> Decimal {
+        self.put(&format!("{name}{tag}"), value)
+    }
 }
 
 pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
@@ -112,16 +124,18 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
     let ympe_prorated = cpp.ympe * pm_ratio;
     let ei_max = rates.ei.max_employee;
 
-    // C: CPP base and first additional for the pay (T4127 Chapter 6).
-    let c = if pay.cpp_exempt || !in_window {
-        Decimal::ZERO
-    } else {
+    // C: CPP base and first additional for the pay (T4127 Chapter 6). C and EI are
+    // functions of the earnings they are on, so the bonus's parts can be taken off them.
+    let cpp_on = |pensionable: Decimal| -> Decimal {
+        if pay.cpp_exempt || !in_window {
+            return Decimal::ZERO;
+        }
         let exemption = truncate_cents(cpp.basic_exemption / p);
         let limit_by_max = max_total - pay.ytd_cpp_base_and_first;
-        let limit_by_pay = cpp.total_rate * (pay.pensionable - exemption);
+        let limit_by_pay = cpp.total_rate * (pensionable - exemption);
         cents(limit_by_max.min(limit_by_pay).max(Decimal::ZERO))
     };
-    f.put("C", c);
+    let c = f.put("C", cpp_on(pay.pensionable));
 
     // C2: second additional CPP (YMPE to YAMPE band, capped at 416 per year).
     let c2 = if pay.cpp_exempt || !in_window {
@@ -135,57 +149,166 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
     f.put("C2", c2);
 
     // EI premium (Chapter 7).
-    let ei = if pay.ei_exempt {
-        Decimal::ZERO
-    } else {
+    let ei_on = |insurable: Decimal| -> Decimal {
+        if pay.ei_exempt {
+            return Decimal::ZERO;
+        }
         let by_max = ei_max - pay.ytd_ei;
-        let by_pay = rates.ei.rate * pay.insurable;
+        let by_pay = rates.ei.rate * insurable;
         cents(by_max.min(by_pay).max(Decimal::ZERO))
     };
-    f.put("EI", ei);
+    let ei = f.put("EI", ei_on(pay.insurable));
     let employer_ei = cents(ei * rates.ei.employer_multiplier);
 
-    // F5 and F5A: CPP additional contributions deductible from taxable income. B (bonus)
-    // is not an input, so F5A = F5 × (PI − 0) / PI.
-    // The first additional rate (0.01) is the total rate less the base rate.
+    // B' : the pensionable part of the bonus (T4127: exclude non-pensionable income from B).
+    let b_pens = pay.bonus.min(pay.pensionable);
+    // C and EI without the bonus: the regular pay's parts of C and EI, for K2.
+    let (c_reg, ei_reg) = if pay.bonus > Decimal::ZERO {
+        (
+            f.put("C without B", cpp_on(pay.pensionable - b_pens)),
+            f.put(
+                "EI without B",
+                ei_on(pay.insurable - pay.bonus.min(pay.insurable)),
+            ),
+        )
+    } else {
+        (c, ei)
+    };
+
+    // F5: CPP additional contributions deductible from taxable income. The first
+    // additional rate (0.01) is the total rate less the base rate.
     let f5 = cents(c * ((cpp.total_rate - cpp.base_rate) / cpp.total_rate) + c2);
     f.put("F5", f5);
-    let f5a = if pay.pensionable > Decimal::ZERO {
-        f5
+    // F5A = F5 × ((PI − B)/PI); F5B = F5 × (B/PI) (T4127 Chapter 4).
+    let (f5a, f5b) = if pay.pensionable > Decimal::ZERO {
+        (
+            cents(f5 * (pay.pensionable - b_pens) / pay.pensionable),
+            cents(f5 * b_pens / pay.pensionable),
+        )
     } else {
-        Decimal::ZERO
+        (Decimal::ZERO, Decimal::ZERO)
     };
     f.put("F5A", f5a);
+    if pay.bonus > Decimal::ZERO {
+        f.put("F5B", f5b);
+    }
 
-    // Step 1: annual taxable income A = P × (I − F5A) (F, F1, F2, U1, HD are not inputs).
-    let a = cents(p * (pay.gross_taxable - f5a));
+    // Step 1: A = [P × (I − F − F2 − F5A − U1)] − HD − F1 (F1 is not an input). HD is
+    // annual and is subtracted once, not multiplied by P.
+    f.put("F", pay.rpp_rrsp);
+    f.put("F2", pay.support);
+    f.put("U1", pay.union_dues);
+    f.put("HD", pay.prescribed_zone);
+    let per_pay = pay.gross_taxable - pay.rpp_rrsp - pay.support - f5a - pay.union_dues;
+    let a = cents(p * per_pay - pay.prescribed_zone);
     f.put("A", a);
+    let at_max = (
+        c + pay.ytd_cpp_base_and_first >= max_total,
+        ei + pay.ytd_ei >= ei_max,
+    );
 
+    // The regular tax of the pay (Steps 2 to 5) on A, with K2 from the pay's own C and EI.
     let (federal_tax, provincial_tax_t2) = if a < Decimal::ZERO {
         // T4127: if A is negative, T = L.
         (Decimal::ZERO, Decimal::ZERO)
     } else {
+        let (base_cpp_annual, ei_annual) = k2_bases(
+            rates,
+            p,
+            c_reg,
+            ei_reg,
+            Decimal::ZERO,
+            Decimal::ZERO,
+            max_base,
+            at_max,
+        );
+        let gross_annual = p * pay.gross_taxable;
         federal_and_provincial(
             rates,
             pay,
             jur_p,
             &mut f,
+            "",
             RunValues {
-                p,
                 a,
-                c,
-                ei,
-                max_base,
-                cpp_at_max: c + pay.ytd_cpp_base_and_first >= max_total,
-                ei_at_max: ei + pay.ytd_ei >= ei_max,
+                base_cpp_annual,
+                ei_annual,
+                gross_annual,
             },
         )
     };
 
+    // TB: the tax on the bonus (T4127 Chapter 4, regular bonus calculation).
+    let (bonus_federal, bonus_provincial) = if pay.bonus > Decimal::ZERO {
+        f.put("B", pay.bonus);
+        f.put("B1", pay.ytd_bonus);
+        f.put("F5BYTD", pay.ytd_bonus_cpp_additional);
+        let regular = (p * per_pay - pay.prescribed_zone).max(Decimal::ZERO);
+        let b = (pay.bonus - f5b).max(Decimal::ZERO); // F3 is not an input
+        let b1 = (pay.ytd_bonus - pay.ytd_bonus_cpp_additional).max(Decimal::ZERO); // nor F4
+        let a_with = f.put("A with B", cents(regular + b + b1));
+        let a_without = f.put("A without B", cents(regular + b1));
+        if a_with <= dec!(5000) {
+            // "If the result above is less than or equal to $5,000, deduct 15% tax."
+            (cents(dec!(0.15) * pay.bonus), Decimal::ZERO)
+        } else {
+            // B1's CPP and EI at the rates (T4127's example: 0.0595 × 1,500, 0.0163 × 1,500).
+            let b1_cpp = cpp.total_rate * pay.ytd_bonus;
+            let b1_ei = rates.ei.rate * pay.ytd_bonus;
+            let (base_w, ei_w) = k2_bases(
+                rates,
+                p,
+                c_reg,
+                ei_reg,
+                (c - c_reg) + b1_cpp,
+                (ei - ei_reg) + b1_ei,
+                max_base,
+                at_max,
+            );
+            let (base_o, ei_o) = k2_bases(rates, p, c_reg, ei_reg, b1_cpp, b1_ei, max_base, at_max);
+            let gross = p * pay.gross_taxable;
+            let (t1w, t2w) = federal_and_provincial(
+                rates,
+                pay,
+                jur_p,
+                &mut f,
+                " with B",
+                RunValues {
+                    a: a_with,
+                    base_cpp_annual: base_w,
+                    ei_annual: ei_w,
+                    gross_annual: gross + pay.bonus + pay.ytd_bonus,
+                },
+            );
+            let (t1o, t2o) = federal_and_provincial(
+                rates,
+                pay,
+                jur_p,
+                &mut f,
+                " without B",
+                RunValues {
+                    a: a_without,
+                    base_cpp_annual: base_o,
+                    ei_annual: ei_o,
+                    gross_annual: gross + pay.ytd_bonus,
+                },
+            );
+            (
+                cents((t1w - t1o).max(Decimal::ZERO)),
+                cents((t2w - t2o).max(Decimal::ZERO)),
+            )
+        }
+    } else {
+        (Decimal::ZERO, Decimal::ZERO)
+    };
+    if pay.bonus > Decimal::ZERO {
+        f.put("TB", bonus_federal + bonus_provincial);
+    }
+
     // Step 6: T = (T1 + T2) / P + L. Federal and provincial are each rounded to cents
     // and T is their sum, as PDOC shows them (rounding the total once can differ by a cent).
-    let federal_per_pay = cents(federal_tax / p);
-    let provincial_per_pay = cents(provincial_tax_t2 / p);
+    let federal_per_pay = cents(federal_tax / p) + bonus_federal;
+    let provincial_per_pay = cents(provincial_tax_t2 / p) + bonus_provincial;
     let total_tax = federal_per_pay + provincial_per_pay + pay.additional_tax;
     f.put("L", pay.additional_tax);
     f.put("T", total_tax);
@@ -200,22 +323,50 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         employer_cpp: c,
         employer_cpp2: c2,
         employer_ei,
+        bonus_federal_tax: bonus_federal,
+        bonus_provincial_tax: bonus_provincial,
         factors: f.0,
     })
 }
 
 /// Values shared by the federal and provincial steps.
 struct RunValues {
-    p: Decimal,
     a: Decimal,
-    /// C and the employee EI premium for the pay (the K2 credit base).
+    /// The K2 base-CPP amount for the year (before the lowest rate), already capped.
+    base_cpp_annual: Decimal,
+    /// The K2 EI amount for the year, already capped.
+    ei_annual: Decimal,
+    /// Annual gross employment income for K4 and K4P (T4127 Step 2, K4 footnote).
+    gross_annual: Decimal,
+}
+
+/// K2's base-CPP and EI amounts for the year: `p × c × (base/total)` plus `extra_cpp ×
+/// (base/total)`, and `p × ei` plus `extra_ei`, each capped at the year's maximum; from the pay
+/// that reaches a maximum on, the maximum itself (T4127 Chapter 4 note after K2, and PDOC).
+#[allow(clippy::too_many_arguments)]
+fn k2_bases(
+    rates: &RateSet,
+    p: Decimal,
     c: Decimal,
     ei: Decimal,
-    /// The base CPP maximum prorated for PM.
+    extra_cpp: Decimal,
+    extra_ei: Decimal,
     max_base: Decimal,
-    /// Whether this pay reaches (or follows) the year's CPP or EI maximum.
-    cpp_at_max: bool,
-    ei_at_max: bool,
+    at_max: (bool, bool),
+) -> (Decimal, Decimal) {
+    let ratio = rates.cpp.base_rate / rates.cpp.total_rate;
+    let ei_max = rates.ei.max_employee;
+    let base = if at_max.0 {
+        max_base
+    } else {
+        (p * c * ratio + extra_cpp * ratio).min(max_base)
+    };
+    let ei_annual = if at_max.1 {
+        ei_max
+    } else {
+        (p * ei + extra_ei).min(ei_max)
+    };
+    (base, ei_annual)
 }
 
 /// Steps 2 to 5: returns (T1, T2), the annual federal and provincial tax deductions.
@@ -224,71 +375,64 @@ fn federal_and_provincial(
     pay: &Pay,
     jur_p: &Jurisdiction,
     f: &mut Factors,
+    tag: &str,
     v: RunValues,
 ) -> (Decimal, Decimal) {
     let RunValues {
-        p,
         a,
-        c,
-        ei,
-        max_base,
-        cpp_at_max,
-        ei_at_max,
+        base_cpp_annual,
+        ei_annual,
+        gross_annual,
     } = v;
-    let cpp = &rates.cpp;
-    let ei_max = rates.ei.max_employee;
-    // K2 base-CPP term: P × C × (base / total), capped at the prorated base maximum.
-    // From the pay that reaches the year's maximum on, the term is the maximum itself
-    // (T4127 Chapter 4 note after F5, followed by PDOC); likewise P × EI.
-    let base_cpp_annual = if cpp_at_max {
-        max_base
-    } else {
-        (p * c * (cpp.base_rate / cpp.total_rate)).min(max_base)
-    };
-    let ei_annual = if ei_at_max {
-        ei_max
-    } else {
-        (p * ei).min(ei_max)
-    };
-    let gross_annual = p * pay.gross_taxable;
 
     // Step 2: federal T3.
     let fed = &rates.federal;
     let low_f = fed.lowest_rate();
     let fb = fed.bracket_for(a);
-    f.put("R", fb.rate);
-    f.put("K", fb.constant);
-    let k1 = f.put("K1", cents(low_f * pay.federal_claim));
-    let k2 = f.put("K2", cents(low_f * base_cpp_annual + low_f * ei_annual));
+    f.tagged("R", tag, fb.rate);
+    f.tagged("K", tag, fb.constant);
+    let k1 = f.tagged("K1", tag, cents(low_f * pay.federal_claim));
+    let k2 = f.tagged(
+        "K2",
+        tag,
+        cents(low_f * base_cpp_annual + low_f * ei_annual),
+    );
     let k3 = Decimal::ZERO;
     let cea_f = fed.cea.unwrap_or(Decimal::ZERO);
-    let k4 = f.put("K4", cents((low_f * gross_annual).min(low_f * cea_f)));
-    let t3 = f.put(
+    let k4 = f.tagged("K4", tag, cents((low_f * gross_annual).min(low_f * cea_f)));
+    let t3 = f.tagged(
         "T3",
+        tag,
         cents((fb.rate * a - fb.constant - k1 - k2 - k3 - k4).max(Decimal::ZERO)),
     );
-    let t1 = f.put("T1", t3); // LCF is not an input, so T1 = T3 − P × 0.
+    let t1 = f.tagged("T1", tag, t3); // LCF is not an input, so T1 = T3 − P × 0.
 
     // Steps 4 and 5: provincial T4, V1, V2, S, T2.
     let low_p = jur_p.lowest_rate();
     let pb = jur_p.bracket_for(a);
-    f.put("V", pb.rate);
-    f.put("KP", pb.constant);
-    let k1p = f.put("K1P", cents(low_p * pay.provincial_claim));
-    let k2p = f.put("K2P", cents(low_p * base_cpp_annual + low_p * ei_annual));
+    f.tagged("V", tag, pb.rate);
+    f.tagged("KP", tag, pb.constant);
+    let k1p = f.tagged("K1P", tag, cents(low_p * pay.provincial_claim));
+    let k2p = f.tagged(
+        "K2P",
+        tag,
+        cents(low_p * base_cpp_annual + low_p * ei_annual),
+    );
     let k4p = match jur_p.cea {
-        Some(cea) => f.put("K4P", cents((low_p * gross_annual).min(low_p * cea))),
+        Some(cea) => f.tagged("K4P", tag, cents((low_p * gross_annual).min(low_p * cea))),
         None => Decimal::ZERO,
     };
     let k5p = match &jur_p.supplemental {
-        Some(s) => f.put(
+        Some(s) => f.tagged(
             "K5P",
+            tag,
             cents(((k1p + k2p - s.threshold) * s.rate).max(Decimal::ZERO)),
         ),
         None => Decimal::ZERO,
     };
-    let t4 = f.put(
+    let t4 = f.tagged(
         "T4",
+        tag,
         cents((pb.rate * a - pb.constant - k1p - k2p - k4p - k5p).max(Decimal::ZERO)),
     );
 
@@ -298,15 +442,15 @@ fn federal_and_provincial(
             if t4 > s.second_threshold {
                 v1 += s.second_rate * (t4 - s.second_threshold);
             }
-            f.put("V1", cents(v1))
+            f.tagged("V1", tag, cents(v1))
         }
-        Some(_) => f.put("V1", Decimal::ZERO),
+        Some(_) => f.tagged("V1", tag, Decimal::ZERO),
         None => Decimal::ZERO,
     };
 
     // V2 is the Ontario Health Premium; it is the only province with that item.
     let v2 = if pay.province == Province::ON {
-        f.put("V2", cents(ontario_health_premium(&rates.ohp, a)))
+        f.tagged("V2", tag, cents(ontario_health_premium(&rates.ohp, a)))
     } else {
         Decimal::ZERO
     };
@@ -316,7 +460,7 @@ fn federal_and_provincial(
         Reduction::Ontario { s2 } => {
             // Y (dependants) is not an input and is zero.
             let x = t4 + v1;
-            f.put("S", cents(x.min(dec!(2) * *s2 - x).max(Decimal::ZERO)))
+            f.tagged("S", tag, cents(x.min(dec!(2) * *s2 - x).max(Decimal::ZERO)))
         }
         Reduction::BritishColumbia {
             s2,
@@ -331,11 +475,11 @@ fn federal_and_provincial(
             } else {
                 Decimal::ZERO
             };
-            f.put("S", cents(raw.max(Decimal::ZERO)))
+            f.tagged("S", tag, cents(raw.max(Decimal::ZERO)))
         }
     };
 
     // LCP (labour-sponsored credit) is not an input, so it is zero.
-    let t2 = f.put("T2", cents((t4 + v1 + v2 - s).max(Decimal::ZERO)));
+    let t2 = f.tagged("T2", tag, cents((t4 + v1 + v2 - s).max(Decimal::ZERO)));
     (t1, t2)
 }
