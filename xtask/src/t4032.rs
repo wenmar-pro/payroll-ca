@@ -113,12 +113,26 @@ fn claim_amounts(csv: &Path) -> Result<Vec<String>, String> {
 }
 
 pub fn import(root: &Path, args: &[String]) -> Result<(), String> {
-    let [dir, province, out] = args else {
-        return Err("usage: cargo xtask t4032-import <pdf-dir> <province> <out.csv>".into());
+    // The claim amounts must come from the edition the tables belong to (the 2026 tables
+    // with edition 123's claim codes, not the newest edition's).
+    let (dir, province, out, edition) = match args {
+        [dir, province, out] => (dir, province, out, editions()[editions().len() - 1].edition),
+        [dir, province, out, edition] => (
+            dir,
+            province,
+            out,
+            edition
+                .parse::<u32>()
+                .map_err(|e| format!("bad edition {edition:?}: {e}"))?,
+        ),
+        _ => {
+            return Err(
+                "usage: cargo xtask t4032-import <pdf-dir> <province> <out.csv> [edition]".into(),
+            );
+        }
     };
     let province = Province::parse(province).map_err(|e| e.to_string())?;
     let code = format!("{province:?}").to_ascii_lowercase();
-    let edition = editions()[editions().len() - 1].edition;
     let cc = root.join(format!("reference/t4127-{edition}"));
     let find = |prefix: &str| -> Result<std::path::PathBuf, String> {
         let mut found: Vec<_> = fs::read_dir(&cc)
@@ -135,8 +149,28 @@ pub fn import(root: &Path, args: &[String]) -> Result<(), String> {
             .pop()
             .ok_or(format!("no {prefix}*.csv in {}", cc.display()))
     };
+    // CRA renamed two claim-code files in 2027: cc-pe → cc-pei, cc-nu → cc-nv.
+    let find_any = |prefixes: &[String]| -> Result<std::path::PathBuf, String> {
+        let mut last = String::new();
+        for prefix in prefixes {
+            match find(prefix) {
+                Ok(path) => return Ok(path),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    };
     let federal = claim_amounts(&find("cc-fd-")?)?;
-    let provincial = claim_amounts(&find(&format!("cc-{code}-"))?)?;
+    let renamed = match province {
+        Province::PE => Some("pei"),
+        Province::NU => Some("nv"),
+        _ => None,
+    };
+    let prefixes: Vec<String> = std::iter::once(code.as_str())
+        .chain(renamed)
+        .map(|c| format!("cc-{c}-"))
+        .collect();
+    let provincial = claim_amounts(&find_any(&prefixes)?)?;
 
     let mut pdfs: Vec<_> = fs::read_dir(dir)
         .map_err(|e| format!("{dir}: {e}"))?

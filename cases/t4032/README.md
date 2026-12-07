@@ -1,8 +1,9 @@
 # T4032 table extracts
 
 CRA's payroll deductions tables (T4032), read from the PDFs with
-`cargo xtask t4032-import <pdf-dir> <province> <out.csv>` (PDFs from canada.ca, kept in
-`reference/`, not committed).
+`cargo xtask t4032-import <pdf-dir> <province> <out.csv> [edition]` (PDFs from canada.ca, kept in
+`reference/`, not committed). Claim amounts come from `reference/t4127-<edition>/`; name the
+edition the tables belong to (`123` for the 2026 tables), or the newest edition is used.
 
 - `<province>-<effective>.csv`: one row per income range of a federal or provincial tax table:
   `province,periods,table,from,to,cc0..cc10` (the tax for claim codes 0 to 10; a blank cell in the

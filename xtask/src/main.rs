@@ -361,7 +361,7 @@ fn ytd_inputs(ytd: Ytd, rates: &RateSet) -> Vec<(&'static str, String)> {
         ("Pensionable earnings", money(pensionable)),
         ("CPP contributions", money(cpp)),
         (
-            "Second additional CPP contributions",
+            "CPP2 contributions",
             cpp2.map(money).unwrap_or_else(|| "(blank)".into()),
         ),
         ("Insurable earnings", money(insurable)),
@@ -432,13 +432,17 @@ fn pdoc_due(root: &Path, provinces: &[Province]) -> Result<(), String> {
     }
 
     println!(
-        "{} capture(s) due. Save each as {}/<province>-<case>.pdf.",
+        "{} capture(s) due, saved as {}/<province>-<case>.pdf.\n",
         due.len(),
         pdf_dir.display()
     );
+    println!("In PDOC, for every capture:");
+    println!("  - choose Salary; any employee and employer name;");
+    println!("  - leave Vacation pay blank and choose \"No bonus or retroactive payment\";");
     println!(
-        "Every capture: Salary, name ZZ Test, paid {pay_date}, nothing else in the income fields.\n"
+        "  - tick none of \"Select any of the following that apply\" (no benefits, deductions,\n    QPP or clergy);"
     );
+    println!("  - leave a year-to-date field blank unless a value is listed (PDOC refuses 0).\n");
     for c in CASES
         .iter()
         .filter(|c| due.iter().any(|(_, d)| d.id == c.id))
@@ -448,20 +452,48 @@ fn pdoc_due(root: &Path, provinces: &[Province]) -> Result<(), String> {
             .filter(|(_, d)| d.id == c.id)
             .map(|(p, _)| format!("{p:?}"))
             .collect();
-        println!(
-            "  {} [{}]: {}, gross {}",
-            c.id,
-            provinces.join(" "),
-            c.frequency,
-            money(c.gross)
+        let claim = if c.claim_zero {
+            "Claim code 0 (no claim amount)".to_string()
+        } else {
+            "Claim code 1".to_string()
+        };
+        if provinces.len() == 1 {
+            println!("{}", c.id);
+        } else {
+            println!("{}: one capture per province", c.id);
+        }
+        let field = |label: &str, value: &str| println!("    {label:<40} {value}");
+        field("Province of employment", &provinces.join(", "));
+        field("Pay period frequency", c.frequency);
+        field("Date the employee is paid", &pay_date.to_string());
+        field("Salary or wages income per pay period", &money(c.gross));
+        field(
+            "Federal amount from TD1",
+            &if c.claim_zero {
+                claim.clone()
+            } else {
+                format!("{claim} ({})", money(latest.federal.basic_amount))
+            },
         );
-        println!("      claim codes {}", if c.claim_zero { "0" } else { "1" });
+        field("Provincial amount from TD1", &claim);
         if c.cpp_exempt {
-            println!("      CPP: exempt (employee aged 70)");
+            field("CPP", "exempt (employee aged 70)");
         }
-        for (field, value) in ytd_inputs(c.ytd, latest) {
-            println!("      year-to-date {field}: {value}");
+        let ytd = ytd_inputs(c.ytd, latest);
+        if ytd.is_empty() {
+            field("Year-to-date amounts", "all blank");
         }
+        for (label, value) in ytd {
+            field(&format!("Year-to-date {label}"), &value);
+        }
+        println!(
+            "    Save as {}\n",
+            provinces
+                .iter()
+                .map(|p| format!("{p}-{}.pdf", c.id))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
     }
     println!(
         "\nThis compares rate tables only. If the edition changed a formula in the T4127 text,\ncapture every case again."
@@ -488,7 +520,7 @@ fn provinces_from(args: &[String]) -> Result<Vec<Province>, String> {
         .collect()
 }
 
-const USAGE: &str = "usage: cargo xtask pdoc-due [PROVINCE...] | pdoc-import | t4032-import <pdf-dir> <province> <out.csv>";
+const USAGE: &str = "usage: cargo xtask pdoc-due [PROVINCE...] | pdoc-import | t4032-import <pdf-dir> <province> <out.csv> [edition]";
 
 fn main() -> ExitCode {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
