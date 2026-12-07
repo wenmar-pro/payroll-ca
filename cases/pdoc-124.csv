@@ -1,0 +1,2 @@
+edition,province,pay_date,periods,gross,pensionable,insurable,federal_claim,provincial_claim,ytd_cpp_base_and_first,ytd_cpp2,ytd_ei,ytd_pensionable,cpp_exempt,ei_exempt,birth_date,additional_tax,expected_federal,expected_provincial,expected_cpp,expected_cpp2,expected_ei,source,captured_on
+124,ON,2027-01-15,52,800.00,800.00,800.00,16879.00,13261.00,0.00,0.00,0.00,0.00,false,false,,0.00,54.68,33.39,42.13,0.00,13.12,PDOC 2026-12-07,2026-12-07
