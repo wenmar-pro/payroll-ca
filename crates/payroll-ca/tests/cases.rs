@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
-use payroll_ca::{Pay, Province, calculate};
+use payroll_ca::{Pay, Province, calculate, rates};
 use rust_decimal::Decimal;
 
 const COLUMNS: usize = 24;
@@ -37,12 +37,21 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
     if f.len() != COLUMNS {
         return Err(format!("expected {COLUMNS} columns, found {}", f.len()));
     }
-    if f[0] != "123" {
-        return Err(format!("unsupported edition {:?}", f[0]));
-    }
     let date = |s: &str| {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| format!("bad date {s:?}: {e}"))
     };
+    // The row's edition must be the one the crate uses for its pay date, so a row is never
+    // checked against tables other than the ones it was captured with.
+    let edition: u32 = f[0]
+        .parse()
+        .map_err(|e| format!("bad edition {:?}: {e}", f[0]))?;
+    let set = rates::rate_set_for(date(f[2])?).map_err(|e| e.to_string())?;
+    if set.edition != edition {
+        return Err(format!(
+            "edition {edition} does not match pay date {} (edition {})",
+            f[2], set.edition
+        ));
+    }
     let pay = Pay {
         pay_date: date(f[2])?,
         province: Province::parse(f[1]).map_err(|e| e.to_string())?,

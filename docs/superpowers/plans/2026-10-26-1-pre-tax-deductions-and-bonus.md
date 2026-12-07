@@ -185,7 +185,7 @@ In `pub struct Deductions`, after `employer_ei`:
 Add the seven fields with `dec!(0)` (or `Decimal::ZERO` where the file uses it) to every `Pay {`
 literal: `tests/json.rs` (`ontario_pay`), `tests/ontario_case.rs` (`ontario_biweekly`),
 `tests/properties.rs` (`base`), `tests/cases.rs` (`parse_row`), `tests/t4032.rs` (the
-`calculate(&Pay {` call). `cargo build --all-targets` fails until `calc.rs` sets the two new
+`calculate(&Pay {` call), `tests/edition_124.rs` (`pay_2027`). `cargo build --all-targets` fails until `calc.rs` sets the two new
 `Deductions` fields: do Task 2's last step (`bonus_federal_tax: Decimal::ZERO,
 bonus_provincial_tax: Decimal::ZERO` in the `Ok(Deductions { … })`) now, then
 `cargo test` passes unchanged.

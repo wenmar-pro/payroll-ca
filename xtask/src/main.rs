@@ -14,8 +14,22 @@ use rust_decimal::{Decimal, dec};
 mod pdoc;
 mod t4032;
 
-/// Provinces captured in PDOC, in capture order.
-const PROVINCES: [Province; 4] = [Province::ON, Province::BC, Province::AB, Province::NS];
+/// Provinces captured in PDOC, in capture order: the first four were captured for the
+/// 123rd edition; the rest were added for the 124th so every province is checked.
+const PROVINCES: [Province; 12] = [
+    Province::ON,
+    Province::BC,
+    Province::AB,
+    Province::NS,
+    Province::MB,
+    Province::NB,
+    Province::NL,
+    Province::PE,
+    Province::SK,
+    Province::NT,
+    Province::NU,
+    Province::YT,
+];
 
 /// Year-to-date figures a case enters in PDOC.
 #[derive(Clone, Copy)]

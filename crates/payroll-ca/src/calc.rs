@@ -147,7 +147,8 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
 
     // F5 and F5A: CPP additional contributions deductible from taxable income. B (bonus)
     // is not an input, so F5A = F5 × (PI − 0) / PI.
-    let f5 = cents(c * (dec!(0.01) / cpp.total_rate) + c2);
+    // The first additional rate (0.01) is the total rate less the base rate.
+    let f5 = cents(c * ((cpp.total_rate - cpp.base_rate) / cpp.total_rate) + c2);
     f.put("F5", f5);
     let f5a = if pay.pensionable > Decimal::ZERO {
         f5

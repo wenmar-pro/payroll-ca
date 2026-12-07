@@ -161,18 +161,18 @@ fn every_supported_province_parses() {
 }
 
 #[test]
-fn a_date_outside_the_edition_is_an_error() {
+fn a_date_outside_every_edition_is_an_error() {
     let mut pay = base(Province::ON, dec!(1000.00));
     pay.pay_date = NaiveDate::from_ymd_opt(2026, 6, 30).unwrap();
     assert!(matches!(calculate(&pay), Err(Error::DateOutOfRange { .. })));
 
-    pay.pay_date = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+    pay.pay_date = NaiveDate::from_ymd_opt(2028, 1, 1).unwrap();
     assert!(matches!(calculate(&pay), Err(Error::DateOutOfRange { .. })));
 
-    pay.pay_date = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
-    assert!(calculate(&pay).is_ok());
-    pay.pay_date = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
-    assert!(calculate(&pay).is_ok());
+    for (y, m, d) in [(2026, 7, 1), (2026, 12, 31), (2027, 1, 1), (2027, 12, 31)] {
+        pay.pay_date = NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert!(calculate(&pay).is_ok(), "{y}-{m}-{d}");
+    }
 }
 
 #[test]

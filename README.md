@@ -2,7 +2,15 @@
 
 Canadian payroll source deductions, calculated by the formulas in the CRA publication
 T4127, *Payroll Deductions Formulas*, **Option 1 (the regular method)**, for pay dates
-from 2026-07-01 (123rd edition, effective July 1, 2026).
+from 2026-07-01 to 2027-12-31:
+
+| Edition | Pay dates | Notes |
+|---|---|---|
+| 123rd | 2026-07-01 to 2026-12-31 | July 2026 prorated BC, NL and PE amounts |
+| 124th | 2027-01-01 to 2027-12-31 | CPP base rate 4.75% (total 5.75%), EI 1.64%, 2027 indexed amounts |
+
+The pay date selects the edition, so a payroll run dated in 2027 uses the 2027 tables
+without any change on the caller's side.
 
 The crate is a Rust library. It does no I/O. It computes, for one pay:
 
@@ -20,17 +28,17 @@ The `payroll-ca-wasm` crate builds the same calculation to WebAssembly for brows
 Node bundlers. The npm package is `@wenmar/payroll-ca`.
 
 ```js
-import { calculate, edition } from "@wenmar/payroll-ca";
+import { calculate, edition, edition_for } from "@wenmar/payroll-ca";
 
 const deductions = calculate({
-  pay_date: "2026-07-15",          // YYYY-MM-DD; selects the rate set
+  pay_date: "2027-01-15",          // YYYY-MM-DD; selects the edition
   province: "ON",                  // two-letter code; "QC" throws
   periods_per_year: 26,            // P
   gross_taxable: "2400.00",        // I; decimals are strings
   pensionable: "2400.00",          // PI
   insurable: "2400.00",            // IE
-  federal_claim: "16452.00",       // TC from TD1 (or the claim code amount)
-  provincial_claim: "12989.00",    // TCP from the provincial TD1
+  federal_claim: "16879.00",       // TC from TD1 (or the claim code amount)
+  provincial_claim: "13261.00",    // TCP from the provincial TD1
   ytd_cpp_base_and_first: "0.00",  // D: CPP base and first additional earlier this year
   ytd_cpp2: "0.00",                // D2: second additional CPP earlier this year
   ytd_ei: "0.00",                  // D1: EI earlier this year
@@ -45,11 +53,12 @@ deductions.federal_tax;   // decimal string
 deductions.cpp;           // employee CPP (base and first additional), decimal string
 deductions.factors;       // [[name, value], ...]: every named T4127 factor used
 
-edition();                // "123 (2026-07-01 to 2026-12-31)"
+edition();                // newest edition held: "124 (2027-01-01 to 2027-12-31)"
+edition_for("2026-12-31"); // edition used for that pay date: "123 (2026-07-01 to 2026-12-31)"
 ```
 
 `calculate` throws an `Error` whose message says why: an unknown province, Quebec, invalid
-input, or a pay date outside the edition. Input field names are exactly the snake_case names
+input, or a pay date that no edition covers. Input field names are exactly the snake_case names
 above. Output fields are `federal_tax`, `provincial_tax`, `total_tax`, `cpp`, `cpp2`, `ei`,
 `employer_cpp`, `employer_cpp2`, `employer_ei` (all decimal strings) and `factors`.
 
@@ -61,12 +70,21 @@ The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
   (non-periodic payment) methods are not implemented.
 - **Quebec is not supported.** `Province::parse("QC")` returns `Error::QuebecNotSupported`.
   Quebec's provincial tax and QPP are administered by Revenu Québec.
-- **Rate set.** Only the 123rd edition (2026-07-01 to 2026-12-31) is built in. A pay date
-  outside that range is an error; the crate never falls back to older tables.
+- **Rate sets.** The 123rd (2026-07-01 to 2026-12-31) and 124th (2027-01-01 to 2027-12-31)
+  editions are built in. A pay date outside them is an error; the crate never falls back to
+  older tables. A mid-year 2027 edition, if CRA issues one, needs a crate update.
+- **Proposed changes.** CRA publishes some changes "if enacted as proposed". The crate follows
+  T4127 as published; if legislation differs, CRA issues a new edition and the crate follows it.
 - **Inputs not modelled.** Factors F, F1 to F4, U1, HD, K3, LCF and LCP (RPP and RRSP
   deductions, union dues, prescribed-zone and other credits, labour-sponsored credits)
   and Y (Ontario dependants) are treated as zero. Claim code E (T = 0) is not represented;
-  pass the claim amounts instead of codes.
+  pass the claim amounts instead of codes. When no TD1 is on file, the BPAF and BPAMB
+  formulas give TC and Manitoba's TCP: `rates::rate_set_for(date)?.federal_basic_personal_amount(ni)`
+  and `.manitoba_basic_personal_amount(ni)` (Yukon's BPAYT equals BPAF). Other provinces use
+  `basic_amount` of `set.province(p)`.
+- **Indexing claims at the new year.** A TD1 claim from an earlier year is the caller's to
+  index (T4127 Chapter 2, Option 1 indexing) or to replace with a new TD1; the crate uses the
+  claim amounts it is given.
 - **Results are not guaranteed.** The formulas are approved by CRA, but the calculation is
   this crate's implementation of them. The employer remains liable to CRA for the amounts it
   deducts and remits. Check results against CRA's Payroll Deductions Online Calculator
@@ -86,8 +104,9 @@ gives the same figures for the same pay. To compare one result:
 4. Compare PDOC's federal tax, provincial tax, CPP, CPP2 and EI with `Deductions`. They agree to
    the cent.
 
-The cases already compared are in [`cases/pdoc-123.csv`](cases/pdoc-123.csv): each row is the
-inputs typed into PDOC and the deductions it returned, with the date captured. The crate's tests
+The cases already compared are in `cases/pdoc-<edition>.csv` ([`cases/pdoc-123.csv`](cases/pdoc-123.csv)
+for 2026; the 2027 file is written as captures are made): each row is the inputs typed into
+PDOC and the deductions it returned, with the date captured. The crate's tests
 check every row (`cargo test --test cases`). How they were captured: [`cases/README.md`](cases/README.md).
 CRA's formulas themselves are the T4127 publication,
 [Payroll Deductions Formulas](https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas.html).
@@ -100,14 +119,14 @@ use payroll_ca::{Pay, Province, calculate};
 use rust_decimal::dec;
 
 let pay = Pay {
-    pay_date: NaiveDate::from_ymd_opt(2026, 8, 14).unwrap(),
+    pay_date: NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
     province: Province::parse("ON")?,
     periods_per_year: 26,
     gross_taxable: dec!(2400.00),
     pensionable: dec!(2400.00),
     insurable: dec!(2400.00),
-    federal_claim: dec!(16452.00),   // TC from TD1, or the claim code amount
-    provincial_claim: dec!(12989.00), // TCP from the provincial TD1
+    federal_claim: dec!(16879.00),   // TC from TD1, or the claim code amount
+    provincial_claim: dec!(13261.00), // TCP from the provincial TD1
     ytd_cpp_base_and_first: dec!(0),
     ytd_cpp2: dec!(0),
     ytd_ei: dec!(0),
@@ -118,6 +137,8 @@ let pay = Pay {
     additional_tax: dec!(0),
 };
 let deductions = calculate(&pay)?;
+// federal_tax 217.49, provincial_tax 120.66, cpp 130.26, cpp2 0.00, ei 39.36
+// (worked by hand in tests/edition_124.rs)
 ```
 
 `federal_tax`, `provincial_tax` and `total_tax` are per pay. `provincial_tax` is
@@ -138,15 +159,18 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-- `tests/ontario_case.rs` checks one Ontario case, worked by hand; the arithmetic is in its
-  comments.
+- `tests/ontario_case.rs` (2026) and `tests/edition_124.rs` (2027) each check one Ontario
+  case worked by hand; the arithmetic is in their comments. `edition_124.rs` also runs a full
+  2027 year in every province to the exact CPP, CPP2 and EI maximums, checks the 2027 BPAF
+  and BPAMB formulas and each claim code 1 credit against CRA's claim-code tables, and checks
+  that the edition changes on January 1.
 - `tests/properties.rs` holds deterministic sweeps: CPP, CPP2 and EI stop at their maxima,
   tax is never negative, Quebec and unknown provinces are errors, dates outside the edition
   are errors, and the age window for CPP is applied.
 - `tests/json.rs` checks that `Pay` round-trips through JSON, with snake_case fields,
   decimal strings and two-letter province codes.
 - `tests/cases.rs` loads every `cases/*.csv` file and checks each row. The format is in
-  `cases/README.md`. The shared corpus is empty for now.
+  `cases/README.md`. A row's edition must be the edition of its pay date.
 
 ## Releasing (maintainers)
 

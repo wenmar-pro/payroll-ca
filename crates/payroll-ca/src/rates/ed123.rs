@@ -26,7 +26,8 @@ use rust_decimal::Decimal;
 use rust_decimal::dec;
 
 use super::{
-    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, RateSet, Reduction, Supplemental, Surtax,
+    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, RateSet, Reduction, Supplemental,
+    Surtax,
 };
 use crate::Province;
 
@@ -314,5 +315,18 @@ pub fn rate_set() -> RateSet {
                 cap: dec!(900),
             },
         ],
+        // Chapter 2 (January 2026 text): BPAF and BPAMB formulas.
+        bpaf: PhaseOut {
+            max: dec!(16452),
+            min: dec!(14829),
+            start: dec!(181440),
+            end: dec!(258482),
+        },
+        bpamb: PhaseOut {
+            max: dec!(15780),
+            min: dec!(0),
+            start: dec!(200000),
+            end: dec!(400000),
+        },
     }
 }

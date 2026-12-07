@@ -1,5 +1,7 @@
 //! Canadian payroll source deductions by CRA T4127 "Payroll Deductions Formulas",
-//! Option 1 (the regular method), for pay dates from 2026-07-01 (123rd edition).
+//! Option 1 (the regular method), for pay dates from 2026-07-01 to 2027-12-31: the 123rd
+//! edition (2026-07-01 to 2026-12-31) and the 124th edition (2027-01-01 to 2027-12-31).
+//! The pay date selects the edition.
 //!
 //! Quebec is not supported (`Error::QuebecNotSupported`). Results are computed from
 //! the published formulas and are not guaranteed; the employer remains liable to CRA.
@@ -119,7 +121,8 @@ pub enum Error {
     /// Quebec uses its own provincial tax and QPP; T4127 Step 5 does not cover it.
     QuebecNotSupported,
     UnknownProvince(String),
-    /// The pay date is outside the validity of the 123rd edition (2026-07-01 to 2026-12-31).
+    /// No edition the crate holds covers the pay date. `effective` and `valid_until` are the
+    /// first and last dates the crate covers.
     DateOutOfRange {
         date: NaiveDate,
         effective: NaiveDate,
@@ -141,7 +144,7 @@ impl fmt::Display for Error {
                 valid_until,
             } => write!(
                 f,
-                "no rate set covers {date} (123rd edition is valid {effective} to {valid_until})"
+                "no T4127 edition covers {date} (this crate covers {effective} to {valid_until})"
             ),
             Error::InvalidPay(reason) => write!(f, "invalid pay: {reason}"),
         }

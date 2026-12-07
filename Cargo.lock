@@ -199,6 +199,7 @@ dependencies = [
 name = "payroll-ca-wasm"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "payroll-ca",
  "serde-wasm-bindgen",
  "serde_json",

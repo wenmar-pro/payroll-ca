@@ -18,17 +18,40 @@ pub fn calculate(pay: JsValue) -> Result<JsValue, JsError> {
     serde_wasm_bindgen::to_value(&deductions).map_err(|e| JsError::new(&e.to_string()))
 }
 
-/// The T4127 edition the calculation uses, for example `"123 (2026-07-01 to 2026-12-31)"`.
+/// The newest T4127 edition the crate holds, for example `"124 (2027-01-01 to 2027-12-31)"`.
 #[wasm_bindgen]
 pub fn edition() -> String {
-    let set = rates::ed123::rate_set();
-    format!("{} ({} to {})", set.edition, set.effective, set.valid_until)
+    let all = rates::editions();
+    all[all.len() - 1].describe()
+}
+
+/// The T4127 edition used for a pay dated `pay_date` (`YYYY-MM-DD`), for example
+/// `"123 (2026-07-01 to 2026-12-31)"`. Throws if the date is invalid or no edition covers it.
+#[wasm_bindgen]
+pub fn edition_for(pay_date: &str) -> Result<String, JsError> {
+    let date = chrono::NaiveDate::parse_from_str(pay_date, "%Y-%m-%d")
+        .map_err(|e| JsError::new(&format!("invalid pay_date {pay_date:?}: {e}")))?;
+    rates::rate_set_for(date)
+        .map(|set| set.describe())
+        .map_err(|e| JsError::new(&e.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn edition_names_the_123rd_edition_and_its_dates() {
-        assert_eq!(super::edition(), "123 (2026-07-01 to 2026-12-31)");
+    fn edition_names_the_newest_edition_and_its_dates() {
+        assert_eq!(super::edition(), "124 (2027-01-01 to 2027-12-31)");
+    }
+
+    #[test]
+    fn edition_for_picks_the_edition_by_pay_date() {
+        assert_eq!(
+            super::edition_for("2026-12-31").ok(),
+            Some("123 (2026-07-01 to 2026-12-31)".to_string())
+        );
+        assert_eq!(
+            super::edition_for("2027-01-01").ok(),
+            Some("124 (2027-01-01 to 2027-12-31)".to_string())
+        );
     }
 }

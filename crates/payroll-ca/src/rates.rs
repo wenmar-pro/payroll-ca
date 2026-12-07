@@ -1,17 +1,18 @@
 //! Rate tables for one T4127 edition, and the lookup from a pay date to its edition.
 //!
-//! Values for each edition live in their own module (`rates/ed123.rs`). Nothing
-//! falls back to an older table: a date outside the edition's validity is an error.
+//! Values for each edition live in their own module (`rates/ed123.rs`, `rates/ed124.rs`).
+//! Nothing falls back to an older table: a date outside every edition's validity is an error.
 
 use std::sync::OnceLock;
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use rust_decimal::{RoundingStrategy, dec};
+use rust_decimal::RoundingStrategy;
 
 use crate::{Error, Province};
 
 pub mod ed123;
+pub mod ed124;
 
 /// One bracket of Table 8.1: the lower threshold of A, the rate (R or V) and the
 /// constant (K or KP) that makes `rate × A − constant` the tax on the whole of A.
@@ -132,6 +133,35 @@ pub struct EiRates {
     pub employer_multiplier: Decimal,
 }
 
+/// A basic personal amount that phases out with net income NI (= A + HD), as the BPAF
+/// and BPAMB formulas of T4127 Chapter 2 define it:
+///
+/// - NI ≤ `start`: `max`;
+/// - `start` < NI < `end`: `max − (NI − start) × ((max − min) / (end − start))`, the
+///   division unrounded and the result rounded to cents;
+/// - NI ≥ `end`: `min`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhaseOut {
+    pub max: Decimal,
+    pub min: Decimal,
+    pub start: Decimal,
+    pub end: Decimal,
+}
+
+impl PhaseOut {
+    /// The amount at net income `ni`.
+    pub fn at(&self, ni: Decimal) -> Decimal {
+        let amount = if ni <= self.start {
+            self.max
+        } else if ni < self.end {
+            self.max - (ni - self.start) * ((self.max - self.min) / (self.end - self.start))
+        } else {
+            self.min
+        };
+        to_cents(amount)
+    }
+}
+
 /// A complete rate set for one T4127 edition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RateSet {
@@ -144,6 +174,10 @@ pub struct RateSet {
     pub ei: EiRates,
     /// Ontario Health Premium bands (V2), ascending by `lower`.
     pub ohp: Vec<OhpBand>,
+    /// Federal basic personal amount formula (BPAF). Yukon's BPAYT is the same formula.
+    pub bpaf: PhaseOut,
+    /// Manitoba basic personal amount formula (BPAMB).
+    pub bpamb: PhaseOut,
 }
 
 impl RateSet {
@@ -155,12 +189,32 @@ impl RateSet {
             .map(|(_, j)| j)
             .expect("every Province has a jurisdiction in each rate set")
     }
+
+    /// Federal basic personal amount (BPAF) at net income `ni` (A + HD), for TC when no
+    /// federal TD1 is on file. Yukon's BPAYT is the same amount.
+    pub fn federal_basic_personal_amount(&self, ni: Decimal) -> Decimal {
+        self.bpaf.at(ni)
+    }
+
+    /// Manitoba basic personal amount (BPAMB) at net income `ni`, for TCP when no TD1MB
+    /// is on file.
+    pub fn manitoba_basic_personal_amount(&self, ni: Decimal) -> Decimal {
+        self.bpamb.at(ni)
+    }
+
+    /// `"124 (2027-01-01 to 2027-12-31)"`: the edition number and its validity.
+    pub fn describe(&self) -> String {
+        format!(
+            "{} ({} to {})",
+            self.edition, self.effective, self.valid_until
+        )
+    }
 }
 
 /// Every edition the crate holds, oldest first.
 pub fn editions() -> &'static [RateSet] {
     static ALL: OnceLock<Vec<RateSet>> = OnceLock::new();
-    ALL.get_or_init(|| vec![ed123::rate_set()])
+    ALL.get_or_init(|| vec![ed123::rate_set(), ed124::rate_set()])
 }
 
 /// The rate set in force on `date`. Errors (never falls back) when no edition covers it.
@@ -175,35 +229,6 @@ pub fn rate_set_for(date: NaiveDate) -> Result<&'static RateSet, Error> {
         })
 }
 
-/// Federal basic personal amount formula (BPAF) at net income `ni` (A + HD), for use
-/// when no TD1 is on file. The maximum amount is 16,452 for 2026.
-pub fn federal_basic_personal_amount(ni: Decimal) -> Decimal {
-    let max = dec!(16452);
-    let min = dec!(14829);
-    let amount = if ni <= dec!(181440) {
-        max
-    } else if ni < dec!(258482) {
-        max - (ni - dec!(181440)) * (dec!(1623) / dec!(77042))
-    } else {
-        min
-    };
-    to_cents(amount)
-}
-
 fn to_cents(amount: Decimal) -> Decimal {
     amount.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
-}
-
-/// Manitoba basic personal amount formula (BPAMB) at net income `ni`, for use when no
-/// TD1MB is on file. The maximum for 2026 is 15,780.
-pub fn manitoba_basic_personal_amount(ni: Decimal) -> Decimal {
-    let max = dec!(15780);
-    let amount = if ni <= dec!(200000) {
-        max
-    } else if ni < dec!(400000) {
-        max - (ni - dec!(200000)) * (max / dec!(200000))
-    } else {
-        Decimal::ZERO
-    };
-    to_cents(amount)
 }

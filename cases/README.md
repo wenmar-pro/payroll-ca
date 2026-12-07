@@ -10,9 +10,9 @@ One row per pay. The header line is the first line of each file and is required.
 
 | Column | Meaning |
 |---|---|
-| `edition` | T4127 edition the case was captured against (`123`) |
+| `edition` | T4127 edition the case was captured against (`123`, `124`); must be the edition of `pay_date` |
 | `province` | Two-letter code (`AB` ... `YT`); `QC` rows are not allowed |
-| `pay_date` | `YYYY-MM-DD`, from 2026-07-01 to 2026-12-31 |
+| `pay_date` | `YYYY-MM-DD`, within the edition: 2026-07-01 to 2026-12-31 (123), 2027-01-01 to 2027-12-31 (124) |
 | `periods` | Pay periods in the year (P) |
 | `gross` | Gross taxable remuneration for this pay (I) |
 | `pensionable` | Pensionable earnings for this pay (PI) |
