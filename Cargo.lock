@@ -202,7 +202,6 @@ dependencies = [
  "chrono",
  "payroll-ca",
  "serde-wasm-bindgen",
- "serde_json",
  "wasm-bindgen",
 ]
 
