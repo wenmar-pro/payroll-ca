@@ -44,5 +44,5 @@ contain no commas and no quotes.
   PDOC), or a hand calculation that shows its arithmetic in a comment in the test.
 - Rows must not contain personal data. Use invented or round figures and
   dates; no employee identifiers exist in this format.
-- A row for a case the crate deliberately does not support (Quebec income tax) is not
+- A row for a case the crate deliberately does not support (Quebec income tax, which PDOC does not calculate) is not
   allowed.

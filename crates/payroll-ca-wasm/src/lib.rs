@@ -11,7 +11,9 @@ use wasm_bindgen::prelude::*;
 /// with `federal_tax`, `provincial_tax`, `total_tax`, `cpp`, `cpp2`, `ei`, `employer_cpp`,
 /// `employer_cpp2`, `employer_ei`, `bonus_federal_tax`, `bonus_provincial_tax`, `qpip`,
 /// `employer_qpip` (decimal strings) and `factors` (`[name, value]` pairs).
-/// Invalid input, Quebec, and dates outside the edition throw an error with the message.
+/// For Quebec, `provincial_tax` is Quebec income tax. Invalid input, dates outside the
+/// editions, and Quebec pays whose Quebec tables are not held (2027) throw an error with the
+/// message.
 #[wasm_bindgen]
 pub fn calculate(pay: JsValue) -> Result<JsValue, JsError> {
     run(pay, payroll_ca::calculate)

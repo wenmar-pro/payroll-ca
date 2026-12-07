@@ -315,6 +315,8 @@ pub fn rate_set() -> RateSet {
         },
         // Table 8.2, row "QC", column "Abatement".
         quebec_abatement: dec!(0.165),
+        // Revenu Québec's 2027 TP-1015.F-V is not published yet (2026-12-07); see plan 4.
+        quebec: None,
         // Step 5, Ontario (V2): unchanged from 2026.
         ohp: vec![
             OhpBand {

@@ -101,6 +101,8 @@ fn every_t4032_row_matches_the_engine() {
                     ytd_qpip: dec!(0),
                     ytd_qpip_employer: dec!(0),
                     qpip_earnings: None,
+                    quebec_deductions: dec!(0),
+                    quebec_additional_tax: dec!(0),
                 })
                 .expect("calculates");
                 let got = nickel(if table == "federal" {

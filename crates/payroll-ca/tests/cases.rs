@@ -83,6 +83,8 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
         ytd_qpip: dec!(0),
         ytd_qpip_employer: dec!(0),
         qpip_earnings: None,
+        quebec_deductions: dec!(0),
+        quebec_additional_tax: dec!(0),
     };
     let expected = Expected {
         federal: amount(f[17])?,
@@ -96,7 +98,7 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
 
 fn check_row(line: &str) -> Result<(), String> {
     let (pay, expected) = parse_row(line)?;
-    // Quebec income tax is not calculated yet: a QC row's `expected_provincial` is 0.00.
+    // PDOC does not calculate Quebec income tax: a QC row's `expected_provincial` is 0.00.
     let d = if pay.province == Province::QC {
         calculate_federal(&pay)
     } else {

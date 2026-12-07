@@ -3,12 +3,13 @@
 //! rate ratios and products inside a formula stay unrounded.
 //!
 //! A Quebec pay uses the QPP and Quebec EI tables, adds QPIP, takes K2Q for K2 and the
-//! abatement off T3, and has no provincial steps.
+//! abatement off T3, and has no T4127 provincial steps: its income tax is Revenu Québec's
+//! (TP-1015.F-V section 2.1.1), with factors recorded as `Q:` names.
 
 use chrono::Datelike;
 use rust_decimal::{Decimal, RoundingStrategy, dec};
 
-use crate::rates::{CppRates, Jurisdiction, OhpBand, RateSet, Reduction};
+use crate::rates::{CppRates, Jurisdiction, OhpBand, QuebecRates, RateSet, Reduction};
 use crate::{Deductions, Error, Pay, Province};
 
 /// Round half up to cents (T4127 Chapter 1).
@@ -74,6 +75,8 @@ fn validate(pay: &Pay) -> Result<(), Error> {
         ("ytd_qpip", pay.ytd_qpip),
         ("ytd_qpip_employer", pay.ytd_qpip_employer),
         ("qpip_earnings", pay.qpip_earnings.unwrap_or(Decimal::ZERO)),
+        ("quebec_deductions", pay.quebec_deductions),
+        ("quebec_additional_tax", pay.quebec_additional_tax),
     ];
     for (name, value) in amounts {
         if value < Decimal::ZERO {
@@ -116,12 +119,57 @@ impl Factors {
     }
 }
 
-/// `provincial` asks for Steps 4 and 5; Quebec has none either way.
+/// Quebec income tax for one pay, A (TP-1015.F-V section 2.1.1, regular payments), including
+/// L. `csa` is the deduction for additional QPP contributions: with no lump sum, F5Q. J1, K1,
+/// Q and Q1 are not inputs and are zero.
+fn quebec_tax(q: &QuebecRates, pay: &Pay, p: Decimal, csa: Decimal, f: &mut Factors) -> Decimal {
+    // Step 1: I = P × (G − F − H − CSA) − J.
+    let h = f.put(
+        "Q:H",
+        cents((q.worker_deduction_rate * pay.gross_taxable).min(q.worker_deduction_max / p)),
+    );
+    f.put("Q:CSA", csa);
+    let per_pay = pay.gross_taxable - pay.rpp_rrsp - h - csa;
+    let income = f.put(
+        "Q:I",
+        cents((p * per_pay - pay.quebec_deductions).max(Decimal::ZERO)),
+    );
+
+    // Step 2: Y = (T × I) − K − (0.14 × E), with E to the dollar.
+    let bracket = q.bracket_for(income);
+    f.put("Q:T", bracket.rate);
+    f.put("Q:K", bracket.constant);
+    let e = f.put(
+        "Q:E",
+        pay.provincial_claim
+            .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero),
+    );
+    let y = f.put(
+        "Q:Y",
+        cents((bracket.rate * income - bracket.constant - q.credit_rate * e).max(Decimal::ZERO)),
+    );
+
+    // Step 3: A = (Y ÷ P) + L.
+    f.put("Q:A", cents(y / p + pay.quebec_additional_tax))
+}
+
+/// `provincial` asks for the provincial or territorial tax: T4127 Steps 4 and 5, or Quebec's
+/// own formulas.
 pub(crate) fn run(rates: &RateSet, pay: &Pay, provincial: bool) -> Result<Deductions, Error> {
     validate(pay)?;
     let quebec = pay.province == Province::QC;
     let jur_p: Option<&Jurisdiction> =
         (provincial && !quebec).then(|| rates.province(pay.province));
+    let quebec_rates: Option<&QuebecRates> = if provincial && quebec {
+        Some(
+            rates
+                .quebec
+                .as_ref()
+                .ok_or(Error::QuebecTablesUnavailable { date: pay.pay_date })?,
+        )
+    } else {
+        None
+    };
     // Round an employee QPP, QPP2 or QPIP amount: in Quebec, one above zero but under a
     // cent is a cent (Revenu Québec, TP-1015.F-V).
     let premium = |x: Decimal| -> Decimal {
@@ -366,7 +414,12 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay, provincial: bool) -> Result<Deduct
     // Step 6: T = (T1 + T2) / P + L. Federal and provincial are each rounded to cents
     // and T is their sum, as PDOC shows them (rounding the total once can differ by a cent).
     let federal_per_pay = cents(federal_tax / p) + bonus_federal;
-    let provincial_per_pay = cents(provincial_tax_t2 / p) + bonus_provincial;
+    // In Quebec there is no T2: the provincial tax is Revenu Québec's A, where CSA is F5Q
+    // (a Quebec bonus is an error, so there is no lump sum to take out of it).
+    let provincial_per_pay = match quebec_rates {
+        Some(q) => quebec_tax(q, pay, p, f5, &mut f),
+        None => cents(provincial_tax_t2 / p) + bonus_provincial,
+    };
     let total_tax = federal_per_pay + provincial_per_pay + pay.additional_tax;
     f.put("L", pay.additional_tax);
     f.put("T", total_tax);

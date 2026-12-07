@@ -52,6 +52,8 @@ fn quebec() -> Pay {
         ytd_qpip: dec!(0),
         ytd_qpip_employer: dec!(0),
         qpip_earnings: None,
+        quebec_deductions: dec!(0),
+        quebec_additional_tax: dec!(0),
     }
 }
 
@@ -209,7 +211,12 @@ fn outside_quebec_only_the_provincial_tax_is_left_out() {
 
 #[test]
 fn what_quebec_does_not_do_yet_is_an_error() {
-    assert_eq!(calculate(&quebec()), Err(Error::QuebecNotSupported));
+    assert_eq!(
+        calculate(&quebec()),
+        Err(Error::QuebecTablesUnavailable {
+            date: date(2027, 1, 15)
+        })
+    );
 
     let mut pay = quebec();
     pay.bonus = dec!(100);

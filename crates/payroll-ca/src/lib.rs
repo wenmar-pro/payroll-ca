@@ -3,10 +3,12 @@
 //! edition (2026-07-01 to 2026-12-31) and the 124th edition (2027-01-01 to 2027-12-31).
 //! The pay date selects the edition.
 //!
-//! Quebec: [`calculate_federal`] gives the federal tax, QPP, QPP2, EI at the Quebec rate and
-//! QPIP. Quebec income tax is not calculated yet, so [`calculate`] of a Quebec pay is
-//! `Error::QuebecNotSupported`. Results are computed from
-//! the published formulas and are not guaranteed; the employer remains liable to CRA.
+//! Quebec: [`calculate`] gives the federal tax, QPP, QPP2, EI at the Quebec rate, QPIP and
+//! Quebec income tax (Revenu Québec's TP-1015.F-V, regular payments). The Quebec income tax
+//! tables are held for 2026 only: a later Quebec pay is `Error::QuebecTablesUnavailable`
+//! from [`calculate`], while [`calculate_federal`] still gives everything but Quebec income
+//! tax. Results are computed from the published formulas and are not guaranteed; the
+//! employer remains liable to CRA (and, in Quebec, to Revenu Québec).
 //! Money is `rust_decimal::Decimal` throughout; the crate does no I/O.
 
 use std::fmt;
@@ -18,8 +20,8 @@ use serde::{Deserialize, Serialize};
 mod calc;
 pub mod rates;
 
-/// A province or territory of employment. For `QC` only [`calculate_federal`] works: Quebec
-/// income tax is not calculated yet.
+/// A province or territory of employment. For `QC`, [`calculate`] works only for pay dates
+/// whose Quebec income tax tables the crate holds; [`calculate_federal`] works for all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Province {
     AB,
@@ -80,8 +82,9 @@ pub struct Pay {
     pub insurable: Decimal,
     /// TC: federal total claim amount from Form TD1 (claim code amount or BPAF).
     pub federal_claim: Decimal,
-    /// TCP: provincial or territorial total claim amount from the provincial TD1. Not used
-    /// for Quebec.
+    /// TCP: provincial or territorial total claim amount from the provincial TD1. In Quebec,
+    /// E: the value of personal tax credits on Form TP-1015.3-V, rounded to the dollar
+    /// (half up).
     pub provincial_claim: Decimal,
     /// D: CPP base and first additional contributions withheld earlier this year. In Quebec,
     /// DQ: the QPP base and first additional contributions.
@@ -100,21 +103,22 @@ pub struct Pay {
     /// Date of birth, used for the CPP start (month after age 18) and stop (through the
     /// month of age 70). `None` means CPP applies for the whole year.
     pub birth_date: Option<NaiveDate>,
-    /// L: additional tax per pay requested on Form TD1.
+    /// L: additional tax per pay requested on Form TD1. In Quebec this is the federal one;
+    /// Quebec's is `quebec_additional_tax`.
     pub additional_tax: Decimal,
     /// F: RPP, RRSP, PRPP or RCA contributions deducted from this pay. Lowers taxable income
     /// only (not pensionable or insurable earnings).
     #[serde(default)]
     pub rpp_rrsp: Decimal,
     /// F2: alimony or maintenance deducted from this pay under a legal document dated before
-    /// May 1, 1997.
+    /// May 1, 1997. Federal only in Quebec: see `quebec_deductions`.
     #[serde(default)]
     pub support: Decimal,
-    /// U1: union dues deducted from this pay.
+    /// U1: union dues deducted from this pay. Federal only in Quebec.
     #[serde(default)]
     pub union_dues: Decimal,
     /// HD: annual deduction for living in a prescribed zone (Form TD1). A yearly amount,
-    /// subtracted once from A.
+    /// subtracted once from A. Federal only in Quebec: see `quebec_deductions`.
     #[serde(default)]
     pub prescribed_zone: Decimal,
     /// B: bonus, retroactive pay increase or other non-periodic payment in this pay, taxed by
@@ -138,14 +142,24 @@ pub struct Pay {
     /// S4: earnings eligible for QPIP in this pay; `None` means `insurable`. Quebec only.
     #[serde(default)]
     pub qpip_earnings: Option<Decimal>,
+    /// J: annual deductions on line 19 of Form TP-1015.3-V. `support`, `union_dues` and
+    /// `prescribed_zone` do not lower Quebec taxable income, so what line 19 claims goes
+    /// here. Quebec only.
+    #[serde(default)]
+    pub quebec_deductions: Decimal,
+    /// L (Quebec): additional Quebec income tax per pay requested on Form TP-1015.3-V or
+    /// TP-1017-V. Quebec only.
+    #[serde(default)]
+    pub quebec_additional_tax: Decimal,
 }
 
 /// The deductions for one pay. `cpp` is the employee's base plus first additional CPP
-/// (C in T4127); `cpp2` is the second additional (C2). `provincial_tax` is the remainder
-/// of `total_tax` after `federal_tax`, so the two always add up to `total_tax`.
+/// (C in T4127); `cpp2` is the second additional (C2). `total_tax` is `federal_tax` plus
+/// `provincial_tax` plus `Pay::additional_tax`.
 ///
 /// For a Quebec pay, `cpp`, `cpp2`, `employer_cpp` and `employer_cpp2` are QPP and QPP2,
-/// and `ei` and `employer_ei` are EI at the Quebec rate.
+/// `ei` and `employer_ei` are EI at the Quebec rate, and `provincial_tax` is Quebec income
+/// tax, including `Pay::quebec_additional_tax`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Deductions {
     pub federal_tax: Decimal,
@@ -175,9 +189,14 @@ pub struct Deductions {
 /// Errors from parsing a province or calculating a pay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// Quebec has its own income tax, which is not calculated yet; T4127 Step 5 does not
-    /// cover it.
+    /// No longer returned: Quebec income tax is calculated. Kept so that code matching on it
+    /// still compiles.
     QuebecNotSupported,
+    /// The crate has no Quebec income tax tables for this pay date: Revenu Québec has not
+    /// published them. [`calculate_federal`] still works.
+    QuebecTablesUnavailable {
+        date: NaiveDate,
+    },
     UnknownProvince(String),
     /// No edition the crate holds covers the pay date. `effective` and `valid_until` are the
     /// first and last dates the crate covers.
@@ -198,6 +217,10 @@ impl fmt::Display for Error {
                     "Quebec income tax is not calculated yet; calculate_federal gives the federal tax, QPP, EI and QPIP"
                 )
             }
+            Error::QuebecTablesUnavailable { date } => write!(
+                f,
+                "Quebec income tax tables for {date} are not in this crate yet (Revenu Québec has not published them)"
+            ),
             Error::UnknownProvince(code) => write!(f, "unknown province or territory: {code:?}"),
             Error::DateOutOfRange {
                 date,
@@ -216,17 +239,16 @@ impl std::error::Error for Error {}
 
 /// Calculate the CPP, CPP2, EI and income tax deductions for one pay (T4127 Option 1).
 ///
-/// A Quebec pay is `Err(Error::QuebecNotSupported)`: see [`calculate_federal`].
+/// For a Quebec pay the income tax in `provincial_tax` is Revenu Québec's
+/// (TP-1015.F-V section 2.1.1). A Quebec pay whose Quebec tables the crate does not hold is
+/// `Err(Error::QuebecTablesUnavailable)`: see [`calculate_federal`].
 pub fn calculate(pay: &Pay) -> Result<Deductions, Error> {
-    if pay.province == Province::QC {
-        return Err(Error::QuebecNotSupported);
-    }
     let rates = rates::rate_set_for(pay.pay_date)?;
     calc::run(rates, pay, true)
 }
 
 /// Calculate one pay's CPP or QPP, EI, QPIP and federal income tax, for any province or
-/// territory including Quebec. `provincial_tax` and `bonus_provincial_tax` are zero and
+/// territory including Quebec, whatever the pay date's Quebec tables. `provincial_tax` and `bonus_provincial_tax` are zero and
 /// `total_tax` is `federal_tax` plus `additional_tax`.
 pub fn calculate_federal(pay: &Pay) -> Result<Deductions, Error> {
     let rates = rates::rate_set_for(pay.pay_date)?;

@@ -47,6 +47,8 @@ fn base(province: Province, gross: Decimal) -> Pay {
         ytd_qpip: dec!(0),
         ytd_qpip_employer: dec!(0),
         qpip_earnings: None,
+        quebec_deductions: dec!(0),
+        quebec_additional_tax: dec!(0),
     }
 }
 
@@ -144,12 +146,15 @@ fn tax_is_never_negative_and_components_add_up() {
 }
 
 #[test]
-fn quebec_is_an_error() {
+fn quebec_in_2027_is_an_error() {
     assert_eq!(Province::parse("QC"), Ok(Province::QC));
     assert_eq!(Province::parse("qc"), Ok(Province::QC));
+    let mut pay = base(Province::QC, dec!(1000.00));
+    assert!(calculate(&pay).is_ok());
+    pay.pay_date = NaiveDate::from_ymd_opt(2027, 1, 15).unwrap();
     assert_eq!(
-        calculate(&base(Province::QC, dec!(1000.00))),
-        Err(Error::QuebecNotSupported)
+        calculate(&pay),
+        Err(Error::QuebecTablesUnavailable { date: pay.pay_date })
     );
 }
 

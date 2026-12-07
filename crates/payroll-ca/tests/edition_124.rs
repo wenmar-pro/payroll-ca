@@ -83,6 +83,8 @@ fn pay_2027(province: Province, gross: Decimal) -> Pay {
         ytd_qpip: dec!(0),
         ytd_qpip_employer: dec!(0),
         qpip_earnings: None,
+        quebec_deductions: dec!(0),
+        quebec_additional_tax: dec!(0),
     }
 }
 

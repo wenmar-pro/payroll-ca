@@ -22,14 +22,18 @@
 //! text for the BC reduction and the BC, NL and PE prorated items) are cited at each item.
 //! The CSVs are the July 2026 release for Tables 8.1 and 8.2; the claim-code and CPP/EI
 //! values are the same in both releases.
+//!
+//! Quebec income tax is not in T4127. It is from Revenu Québec's `TP-1015.F-V(2026-01).pdf`,
+//! sha256 bb013c8d2c4f3f27d5e2f031699e835ad7819bcea65365ebda19f406f4442853. Revenu Québec
+//! published no mid-2026 version, so its values hold for all of 2026.
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal::dec;
 
 use super::{
-    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, QpipRates, RateSet, Reduction,
-    Supplemental, Surtax,
+    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, QpipRates, QuebecRates, RateSet,
+    Reduction, Supplemental, Surtax,
 };
 use crate::Province;
 
@@ -308,6 +312,23 @@ pub fn rate_set() -> RateSet {
         },
         // Table 8.2, row "QC", column "Abatement".
         quebec_abatement: dec!(0.165),
+        // TP-1015.F-V (2026-01) section 2.1.1, line numbers of its `pdftotext -layout` text.
+        quebec: Some(QuebecRates {
+            // Step 2, the T and K table (lines 480 to 486).
+            brackets: vec![
+                br(dec!(0), dec!(0.14), dec!(0)),
+                br(dec!(54345), dec!(0.19), dec!(2717)),
+                br(dec!(108680), dec!(0.24), dec!(8151)),
+                br(dec!(132245), dec!(0.2575), dec!(10465)),
+            ],
+            // Step 2, variable E1.
+            basic_amount: dec!(18952),
+            // Step 1, variable H (line 428).
+            worker_deduction_rate: dec!(0.06),
+            worker_deduction_max: dec!(1450),
+            // Step 2, Y (line 475).
+            credit_rate: dec!(0.14),
+        }),
         // Table 8.1 Ontario Health Premium; Option 1 text, Step 5, Ontario.
         ohp: vec![
             OhpBand {

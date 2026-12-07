@@ -175,6 +175,34 @@ impl PhaseOut {
     }
 }
 
+/// Quebec income tax values (Revenu Québec, TP-1015.F-V section 2.1.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuebecRates {
+    /// Rate T and constant K by annual taxable income I, ascending.
+    pub brackets: Vec<Bracket>,
+    /// Basic personal amount (E when no TP-1015.3-V is on file). Informational: the
+    /// calculation uses the claim it is given.
+    pub basic_amount: Decimal,
+    /// Rate of the deduction for workers, H.
+    pub worker_deduction_rate: Decimal,
+    /// Yearly maximum of the deduction for workers.
+    pub worker_deduction_max: Decimal,
+    /// Rate applied to the personal tax credits E.
+    pub credit_rate: Decimal,
+}
+
+impl QuebecRates {
+    /// The bracket of annual taxable income `i`. A threshold itself is in the bracket below
+    /// ("not more than $54,345"), where the two do not give quite the same tax.
+    pub fn bracket_for(&self, i: Decimal) -> &Bracket {
+        self.brackets
+            .iter()
+            .rev()
+            .find(|b| i > b.threshold)
+            .unwrap_or(&self.brackets[0])
+    }
+}
+
 /// A complete rate set for one T4127 edition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RateSet {
@@ -192,6 +220,9 @@ pub struct RateSet {
     pub qpip: QpipRates,
     /// Share of the basic federal tax T3 abated for employees in Quebec (0.165).
     pub quebec_abatement: Decimal,
+    /// Quebec income tax (Revenu Québec). `None` when Revenu Québec has not published the
+    /// tables for the edition's dates.
+    pub quebec: Option<QuebecRates>,
     /// Ontario Health Premium bands (V2), ascending by `lower`.
     pub ohp: Vec<OhpBand>,
     /// Federal basic personal amount formula (BPAF). Yukon's BPAYT is the same formula.
