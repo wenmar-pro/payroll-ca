@@ -261,7 +261,25 @@ cargo fmt --all --check
 
 ## Releasing (maintainers)
 
-Releases are made by hand. CI never publishes and holds no registry credentials.
+A release is a version tag. `.github/workflows/release.yml` runs on a pushed `v*` tag, and
+only then: it checks that the tag matches the `version` of both crates, runs fmt, clippy and
+every test (which includes every PDOC case in `cases/`), fails if `cargo xtask pdoc-due
+--check` reports a capture still due for the newest edition, and then publishes `payroll-ca`
+to crates.io and `@wenmar/payroll-ca` to npm. No registry token is stored: both registries
+use trusted publishing, so each publish job gets a short-lived token from GitHub.
+
+For a new T4127 edition (January and July):
+
+1. Add the edition's tables (`rates/edNNN.rs`) and its tests; capture the PDOC cases until
+   `bin/pdoc-due` reports nothing to capture.
+2. Bump `version` in `crates/payroll-ca/Cargo.toml` and `crates/payroll-ca-wasm/Cargo.toml`
+   (a new edition is a minor version while the crate is 0.x), and commit.
+3. `git tag v0.3.0 && git push origin main v0.3.0`.
+
+### First release, and setting up trusted publishing
+
+Trusted publishing can only be set up on a package that exists, so the first version of each
+is published by hand:
 
 ```sh
 # crates.io (payroll-ca only; payroll-ca-wasm is publish = false)
@@ -272,12 +290,17 @@ wasm-pack build crates/payroll-ca-wasm --target bundler --scope wenmar --release
 #   wasm-pack names the package @wenmar/payroll-ca-wasm (from the crate name). Rename it
 #   to the published name before publishing:
 node -e 'const f="crates/payroll-ca-wasm/pkg/package.json";const p=require("./"+f);p.name="@wenmar/payroll-ca";require("fs").writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
-wasm-pack publish crates/payroll-ca-wasm/pkg --access public
+(cd crates/payroll-ca-wasm/pkg && npm publish --access public)
 ```
 
-Check that `crates/payroll-ca-wasm/pkg/package.json` names `@wenmar/payroll-ca` and that
-`edition()` returns the edition you intend before publishing. Bump `version` in both crates
-first. The `pkg/` directory is gitignored.
+Then, once:
+
+- crates.io: crate `payroll-ca` > Settings > Trusted Publishing: repository
+  `wenmar-pro/payroll-ca`, workflow `release.yml`, environment `release`;
+- npm: package `@wenmar/payroll-ca` > Settings > Trusted publisher: GitHub Actions, the same
+  repository, workflow and environment;
+- GitHub: Settings > Environments > New environment `release`; add yourself as a required
+  reviewer if each release should wait for your approval.
 
 ## Maintenance
 

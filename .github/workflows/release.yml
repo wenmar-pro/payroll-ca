@@ -1,0 +1,107 @@
+name: Release
+
+# Publishes payroll-ca to crates.io and @wenmar/payroll-ca to npm when a version tag is
+# pushed (git tag v0.3.0 && git push origin v0.3.0). Nothing publishes on an ordinary push.
+#
+# No registry token is stored: both registries use trusted publishing (OpenID Connect), so
+# each publish job gets a short-lived token for this repository and this workflow only.
+# Set this up once per registry, after the first release by hand (README, "Releasing"):
+#   crates.io: crate payroll-ca > Settings > Trusted Publishing: repository wenmar-pro/payroll-ca,
+#              workflow release.yml, environment release
+#   npm:       package @wenmar/payroll-ca > Settings > Trusted publisher: GitHub Actions,
+#              repository wenmar-pro/payroll-ca, workflow release.yml, environment release
+# and create the GitHub environment "release" (Settings > Environments), with yourself as a
+# required reviewer if each release should wait for a click.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: verify the release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Tag matches both crate versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for crate in payroll-ca payroll-ca-wasm; do
+            version=$(cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version')
+            if [ "$version" != "$tag" ]; then
+              echo "::error::tag v$tag but $crate is $version; bump both crates first"
+              exit 1
+            fi
+          done
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (includes every PDOC case in cases/)
+        run: cargo test --workspace
+      - name: Every PDOC capture of the newest edition is in cases/
+        run: cargo xtask pdoc-due --check
+      - name: crates.io package builds
+        run: cargo publish -p payroll-ca --dry-run
+
+  crates-io:
+    name: publish to crates.io
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish -p payroll-ca
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  npm:
+    name: publish to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted publishing needs npm 11.5.1 or later, which Node 24 ships.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Build the package
+        run: wasm-pack build crates/payroll-ca-wasm --target bundler --scope wenmar --release
+      - name: Name it @wenmar/payroll-ca
+        # wasm-pack names it @wenmar/payroll-ca-wasm, after the crate.
+        run: |
+          node -e 'const f="crates/payroll-ca-wasm/pkg/package.json";const p=require("./"+f);p.name="@wenmar/payroll-ca";require("fs").writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
+          test "$(jq -r .version crates/payroll-ca-wasm/pkg/package.json)" = "${GITHUB_REF_NAME#v}"
+      - name: Publish
+        # With trusted publishing, npm adds a provenance statement on its own.
+        run: npm publish --access public
+        working-directory: crates/payroll-ca-wasm/pkg

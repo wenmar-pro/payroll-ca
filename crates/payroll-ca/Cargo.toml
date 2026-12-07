@@ -6,7 +6,7 @@ rust-version = "1.92"
 license = "Apache-2.0"
 repository = "https://github.com/wenmar-pro/payroll-ca"
 homepage = "https://wenmarpro.com"
-description = "Canadian payroll source deductions by CRA T4127 Option 1 (regular method), excluding Quebec"
+description = "Canadian payroll source deductions: CRA T4127 Option 1 for every province and territory, and Revenu Québec TP-1015.F-V for Quebec income tax"
 readme = "../../README.md"
 
 [lib]

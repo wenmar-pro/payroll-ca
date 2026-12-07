@@ -384,7 +384,9 @@ fn ytd_inputs(ytd: Ytd, rates: &RateSet, quebec: bool) -> Vec<(&'static str, Str
     ]
 }
 
-fn pdoc_due(root: &Path, provinces: &[Province]) -> Result<(), String> {
+/// `check`: print only the table, and fail if any capture is due or a PDF is waiting to be
+/// written into `cases/` (the release workflow runs `cargo xtask pdoc-due --check`).
+fn pdoc_due(root: &Path, provinces: &[Province], check: bool) -> Result<(), String> {
     let all = editions();
     let latest = &all[all.len() - 1];
     let captured = read_corpus(root)?;
@@ -421,6 +423,19 @@ fn pdoc_due(root: &Path, provinces: &[Province]) -> Result<(), String> {
         "\n  ok = row in cases/   pdf = PDF saved, row not written   =N = tables unchanged since edition N   -- = capture\n"
     );
 
+    if check {
+        return if due.is_empty() && transcribe == 0 {
+            println!("Every case of edition {} is captured.", latest.edition);
+            Ok(())
+        } else {
+            Err(format!(
+                "edition {}: {} capture(s) due and {transcribe} PDF(s) not written into cases/; \
+                 run bin/pdoc-due for the details",
+                latest.edition,
+                due.len()
+            ))
+        };
+    }
     if transcribe > 0 {
         println!(
             "{transcribe} PDF(s) in {} to write into cases/pdoc-{}.csv.",
@@ -544,14 +559,22 @@ fn provinces_from(args: &[String]) -> Result<Vec<Province>, String> {
         .collect()
 }
 
-const USAGE: &str = "usage: cargo xtask pdoc-due [PROVINCE...] | pdoc-import | t4032-import <pdf-dir> <province> <out.csv> [edition]";
+const USAGE: &str = "usage: cargo xtask pdoc-due [--check] [PROVINCE...] | pdoc-import | t4032-import <pdf-dir> <province> <out.csv> [edition]";
 
 fn main() -> ExitCode {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = manifest.parent().unwrap_or(manifest);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("pdoc-due") => provinces_from(&args[1..]).and_then(|p| pdoc_due(root, &p)),
+        Some("pdoc-due") => {
+            let check = args.iter().any(|a| a == "--check");
+            let rest: Vec<String> = args[1..]
+                .iter()
+                .filter(|a| *a != "--check")
+                .cloned()
+                .collect();
+            provinces_from(&rest).and_then(|p| pdoc_due(root, &p, check))
+        }
         Some("pdoc-import") => pdoc::import(root),
         Some("t4032-import") => t4032::import(root, &args[1..]),
         _ => Err(USAGE.into()),
