@@ -68,6 +68,25 @@ fn after<'t>(text: &'t str, label: &str) -> Result<&'t str, String> {
         .ok_or(format!("no line {label:?}"))
 }
 
+/// The label PDOC uses: territories print "Territory of employment", "Territorial amount
+/// from TD1" and "Territorial tax deduction" where provinces print "Province"/"Provincial".
+fn either(text: &str, provincial: &str) -> String {
+    let territorial =
+        provincial
+            .replacen("Province", "Territory", 1)
+            .replacen("Provincial", "Territorial", 1);
+    let has = |label: &str| {
+        text.lines()
+            .map(str::trim_start)
+            .any(|line| line.starts_with(label))
+    };
+    if !has(provincial) && has(&territorial) {
+        territorial
+    } else {
+        provincial.to_string()
+    }
+}
+
 /// The `n`th amount after `label` (`12,000.00` → 12000.00).
 fn amount(text: &str, label: &str, n: usize) -> Result<Decimal, String> {
     let rest = after(text, label)?;
@@ -125,18 +144,18 @@ fn parse(text: &str) -> Result<Page, String> {
             .to_string())
     };
     Ok(Page {
-        province: province_named(after(text, "Province of employment")?)?,
+        province: province_named(after(text, &either(text, "Province of employment"))?)?,
         pay_date: first_word("Date the employee is paid")?,
         periods,
         gross: amount(text, "Salary or wages income", 0)?,
         federal_claim: claim(text, "Federal amount from TD1")?,
-        provincial_claim: claim(text, "Provincial amount from TD1")?,
+        provincial_claim: claim(text, &either(text, "Provincial amount from TD1"))?,
         ytd_pensionable: ytd("Pensionable earnings")?,
         ytd_cpp: ytd("CPP contributions")?,
         ytd_cpp2: ytd("CPP2 contributions")?,
         ytd_ei: amount(text, "EI premiums", 0)?,
         federal: amount(text, "Federal tax deduction", 0)?,
-        provincial: amount(text, "Provincial tax deduction", 0)?,
+        provincial: amount(text, &either(text, "Provincial tax deduction"), 0)?,
         cpp: amount(text, "CPP deductions", 0)?,
         cpp2: amount(text, "CPP2 deductions", 0)?,
         ei: amount(text, "EI deductions", 0)?,
@@ -223,7 +242,13 @@ pub fn import(root: &Path) -> Result<(), String> {
 
     let mut rows = Vec::new();
     let mut errors = Vec::new();
+    let mut quebec = Vec::new();
     for name in &names {
+        // The crate does not calculate Quebec yet; its captures are kept, not imported.
+        if name.starts_with("QC-") {
+            quebec.push(name.as_str());
+            continue;
+        }
         let Some((prov, case)) = name.trim_end_matches(".pdf").split_once('-') else {
             errors.push(format!("{name}: expected <province>-<case>.pdf"));
             continue;
@@ -268,6 +293,12 @@ pub fn import(root: &Path) -> Result<(), String> {
         fs::write(&csv, text).map_err(|e| format!("{}: {e}", csv.display()))?;
     }
     println!("{} row(s) added to {}", rows.len(), csv.display());
+    if !quebec.is_empty() {
+        println!(
+            "Kept, not imported (Quebec is not calculated yet): {}",
+            quebec.join(" ")
+        );
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -361,5 +392,20 @@ mod tests {
     fn rows_have_every_corpus_column() {
         let r = parse(C6).expect("parses");
         assert_eq!(row(123, &r).split(',').count(), HEADER.split(',').count());
+    }
+
+    #[test]
+    fn a_territory_page_parses() {
+        let page = C6
+            .replace(
+                "Province of employment:                             Ontario",
+                "Territory of employment:                            Yukon",
+            )
+            .replace("Provincial amount from TD1", "Territorial amount from TD1")
+            .replace("Provincial tax deduction", "Territorial tax deduction");
+        let r = parse(&page).unwrap();
+        assert_eq!(r.province, Province::YT);
+        assert_eq!(r.provincial_claim, dec!(12989.00));
+        assert_eq!(r.provincial, dec!(1079.71));
     }
 }
