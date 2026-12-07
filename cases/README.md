@@ -11,7 +11,7 @@ One row per pay. The header line is the first line of each file and is required.
 | Column | Meaning |
 |---|---|
 | `edition` | T4127 edition the case was captured against (`123`, `124`); must be the edition of `pay_date` |
-| `province` | Two-letter code (`AB` ... `YT`); `QC` rows are not allowed |
+| `province` | Two-letter code (`AB` ... `YT`, `QC`). A `QC` row is checked with `calculate_federal`: `cpp` and `cpp2` are QPP and QPP2, `expected_provincial` is `0.00`, and QPIP year-to-date is zero (no column; PDOC shows no QPIP) |
 | `pay_date` | `YYYY-MM-DD`, within the edition: 2026-07-01 to 2026-12-31 (123), 2027-01-01 to 2027-12-31 (124) |
 | `periods` | Pay periods in the year (P) |
 | `gross` | Gross taxable remuneration for this pay (I) |
@@ -44,4 +44,5 @@ contain no commas and no quotes.
   PDOC), or a hand calculation that shows its arithmetic in a comment in the test.
 - Rows must not contain personal data. Use invented or round figures and
   dates; no employee identifiers exist in this format.
-- A row for a case the crate deliberately does not support (Quebec) is not allowed.
+- A row for a case the crate deliberately does not support (Quebec income tax) is not
+  allowed.

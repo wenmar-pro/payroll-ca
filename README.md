@@ -12,6 +12,8 @@ from 2026-07-01 to 2027-12-31:
 The pay date selects the edition, so a payroll run dated in 2027 uses the 2027 tables
 without any change on the caller's side.
 
+Quebec is partly covered: see [Quebec](#quebec).
+
 The crate is a Rust library. It does no I/O. It computes, for one pay:
 
 - federal income tax and provincial or territorial income tax (every province and
@@ -25,17 +27,38 @@ The crate is a Rust library. It does no I/O. It computes, for one pay:
 
 Every named T4127 factor used in a calculation is returned, so a result can be explained.
 
+## Quebec
+
+`calculate_federal(&pay)` gives everything on a Quebec pay except Quebec income tax, which
+is not calculated yet (`calculate` returns `Error::QuebecNotSupported` for `QC`):
+
+- QPP and QPP2 (in `cpp`, `cpp2`, `employer_cpp`, `employer_cpp2`);
+- EI at the Quebec rate (`ei`, `employer_ei`);
+- QPIP, employee and employer (`qpip`, `employer_qpip`), by Revenu Québec's TP-1015.F-V;
+- federal income tax, with the QPP, EI and QPIP credits (K2Q) and the 16.5% abatement.
+
+For a Quebec pay, `ytd_cpp_base_and_first` is the QPP contributed earlier this year (DQ),
+`ytd_cpp2` the QPP2 (D2Q), and `cpp_exempt` means exempt from QPP. Three fields are Quebec's
+own; they may be left out and are ignored elsewhere:
+
+- `ytd_qpip` (A6): employee QPIP premiums earlier this year;
+- `ytd_qpip_employer` (A7): employer QPIP premiums earlier this year;
+- `qpip_earnings` (S4): earnings eligible for QPIP in this pay, when not `insurable`.
+
+`provincial_claim` is not used. `calculate_federal` also works for every other province and
+territory: the same result as `calculate` without the provincial or territorial tax.
+
 ## JavaScript / npm
 
 The `payroll-ca-wasm` crate builds the same calculation to WebAssembly for browsers and
 Node bundlers. The npm package is `@wenmar/payroll-ca`.
 
 ```js
-import { calculate, edition, edition_for } from "@wenmar/payroll-ca";
+import { calculate, calculate_federal, edition, edition_for } from "@wenmar/payroll-ca";
 
 const deductions = calculate({
   pay_date: "2027-01-15",          // YYYY-MM-DD; selects the edition
-  province: "ON",                  // two-letter code; "QC" throws
+  province: "ON",                  // two-letter code; for "QC" use calculate_federal
   periods_per_year: 26,            // P
   gross_taxable: "2400.00",        // I; decimals are strings
   pensionable: "2400.00",          // PI
@@ -58,7 +81,10 @@ const deductions = calculate({
                                    //     bonus method; not in gross_taxable, included in
                                    //     pensionable and insurable
   ytd_bonus: "0.00",               // B1: non-periodic payments earlier this year
-  ytd_bonus_cpp_additional: "0.00" // F5BYTD: CPP additional deducted from ytd_bonus
+  ytd_bonus_cpp_additional: "0.00", // F5BYTD: CPP additional deducted from ytd_bonus
+  ytd_qpip: "0.00",                // A6: Quebec only, QPIP earlier this year
+  ytd_qpip_employer: "0.00",       // A7: Quebec only, employer QPIP earlier this year
+  qpip_earnings: null              // S4: Quebec only; null means insurable
 });
 
 deductions.federal_tax;   // decimal string
@@ -71,11 +97,13 @@ edition_for("2026-12-31"); // edition used for that pay date: "123 (2026-07-01 t
 
 Fields after `additional_tax` may be left out (zero).
 
-`calculate` throws an `Error` whose message says why: an unknown province, Quebec, invalid
-input, or a pay date that no edition covers. Input field names are exactly the snake_case names
+`calculate_federal(pay)` takes the same object (see [Quebec](#quebec)).
+
+Both throw an `Error` whose message says why: an unknown province, Quebec (`calculate`
+only), invalid input, or a pay date that no edition covers. Input field names are exactly the snake_case names
 above. Output fields are `federal_tax`, `provincial_tax`, `total_tax`, `cpp`, `cpp2`, `ei`,
-`employer_cpp`, `employer_cpp2`, `employer_ei`, `bonus_federal_tax` and `bonus_provincial_tax`
-(all decimal strings) and `factors`.
+`employer_cpp`, `employer_cpp2`, `employer_ei`, `bonus_federal_tax`, `bonus_provincial_tax`,
+`qpip` and `employer_qpip` (all decimal strings) and `factors`.
 
 The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
 
@@ -84,8 +112,13 @@ The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
 - **Option 1 only.** Option 2 (cumulative averaging) is not implemented, and neither are
   the commission method and the optional year-to-date bonus method; a bonus is taxed by
   the regular bonus calculation.
-- **Quebec is not supported.** `Province::parse("QC")` returns `Error::QuebecNotSupported`.
-  Quebec's provincial tax and QPP are administered by Revenu Québec.
+- **Quebec income tax is not calculated.** Only `calculate_federal` works for Quebec (see
+  [Quebec](#quebec)). Also not modelled: employees transferred into or out of Quebec during
+  the year (K2R, K2RQ and the mixes of D and DQ), commission formulas, and a bonus on a
+  Quebec pay (an error).
+- **QPP and age.** `birth_date` applies the CPP age window (the month after 18 through the
+  month of 70) to QPP too. Quebec's own age rules are not modelled: for an older Quebec
+  employee leave `birth_date` empty, and set `cpp_exempt` if no QPP is due.
 - **Rate sets.** The 123rd (2026-07-01 to 2026-12-31) and 124th (2027-01-01 to 2027-12-31)
   editions are built in. A pay date outside them is an error; the crate never falls back to
   older tables. A mid-year 2027 edition, if CRA issues one, needs a crate update.
@@ -157,6 +190,9 @@ let pay = Pay {
                                    // pensionable and insurable
     ytd_bonus: dec!(0),            // B1: non-periodic payments earlier this year
     ytd_bonus_cpp_additional: dec!(0), // F5BYTD: CPP additional deducted from ytd_bonus
+    ytd_qpip: dec!(0),             // A6: Quebec only, QPIP earlier this year
+    ytd_qpip_employer: dec!(0),    // A7: Quebec only, employer QPIP earlier this year
+    qpip_earnings: None,           // S4: Quebec only; None means insurable
 };
 let deductions = calculate(&pay)?;
 // federal_tax 217.49, provincial_tax 120.66, cpp 130.26, cpp2 0.00, ei 39.36
@@ -189,8 +225,10 @@ cargo fmt --all --check
   and BPAMB formulas and each claim code 1 credit against CRA's claim-code tables, and checks
   that the edition changes on January 1.
 - `tests/properties.rs` holds deterministic sweeps: CPP, CPP2 and EI stop at their maxima,
-  tax is never negative, Quebec and unknown provinces are errors, dates outside the edition
-  are errors, and the age window for CPP is applied.
+  tax is never negative, `calculate` of a Quebec pay and unknown provinces are errors, dates
+  outside the edition are errors, and the age window for CPP is applied.
+- `tests/quebec_federal.rs` checks a Quebec case worked by hand (and captured in PDOC), the
+  QPP, EI and QPIP maximums, and a full 2027 year.
 - `tests/json.rs` checks that `Pay` round-trips through JSON, with snake_case fields,
   decimal strings and two-letter province codes.
 - `tests/cases.rs` loads every `cases/*.csv` file and checks each row. The format is in

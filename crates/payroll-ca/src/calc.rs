@@ -1,11 +1,14 @@
 //! The T4127 Option 1 formulas. Each named factor is rounded to cents where the text
 //! and its worked examples round it (CPP, EI, K's, F5, A, T3, T4, V1, V2, S, T2);
 //! rate ratios and products inside a formula stay unrounded.
+//!
+//! A Quebec pay uses the QPP and Quebec EI tables, adds QPIP, takes K2Q for K2 and the
+//! abatement off T3, and has no provincial steps.
 
 use chrono::Datelike;
 use rust_decimal::{Decimal, RoundingStrategy, dec};
 
-use crate::rates::{Jurisdiction, OhpBand, RateSet, Reduction};
+use crate::rates::{CppRates, Jurisdiction, OhpBand, RateSet, Reduction};
 use crate::{Deductions, Error, Pay, Province};
 
 /// Round half up to cents (T4127 Chapter 1).
@@ -68,11 +71,19 @@ fn validate(pay: &Pay) -> Result<(), Error> {
         ("bonus", pay.bonus),
         ("ytd_bonus", pay.ytd_bonus),
         ("ytd_bonus_cpp_additional", pay.ytd_bonus_cpp_additional),
+        ("ytd_qpip", pay.ytd_qpip),
+        ("ytd_qpip_employer", pay.ytd_qpip_employer),
+        ("qpip_earnings", pay.qpip_earnings.unwrap_or(Decimal::ZERO)),
     ];
     for (name, value) in amounts {
         if value < Decimal::ZERO {
             return Err(Error::InvalidPay(format!("{name} must not be negative")));
         }
+    }
+    if pay.province == Province::QC && pay.bonus > Decimal::ZERO {
+        return Err(Error::InvalidPay(
+            "a bonus in Quebec is not supported yet".into(),
+        ));
     }
     Ok(())
 }
@@ -105,9 +116,21 @@ impl Factors {
     }
 }
 
-pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
+/// `provincial` asks for Steps 4 and 5; Quebec has none either way.
+pub(crate) fn run(rates: &RateSet, pay: &Pay, provincial: bool) -> Result<Deductions, Error> {
     validate(pay)?;
-    let jur_p: &Jurisdiction = rates.province(pay.province);
+    let quebec = pay.province == Province::QC;
+    let jur_p: Option<&Jurisdiction> =
+        (provincial && !quebec).then(|| rates.province(pay.province));
+    // Round an employee QPP, QPP2 or QPIP amount: in Quebec, one above zero but under a
+    // cent is a cent (Revenu Québec, TP-1015.F-V).
+    let premium = |x: Decimal| -> Decimal {
+        if quebec && x > Decimal::ZERO && x < dec!(0.01) {
+            dec!(0.01)
+        } else {
+            cents(x.max(Decimal::ZERO))
+        }
+    };
     let mut f = Factors::default();
 
     let p = Decimal::from(pay.periods_per_year);
@@ -116,13 +139,17 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
     f.put("PM", Decimal::from(pm));
     let pm_ratio = Decimal::from(pm) / dec!(12);
 
-    // Prorated annual CPP maxima for this year's PM.
-    let cpp = &rates.cpp;
+    // Prorated annual CPP (or QPP) maxima for this year's PM.
+    let (cpp, ei_rates) = if quebec {
+        (&rates.qpp, &rates.ei_quebec)
+    } else {
+        (&rates.cpp, &rates.ei)
+    };
     let max_total = cpp.max_total * pm_ratio;
     let max_base = cpp.max_base * pm_ratio;
     let max_second = cpp.max_second * pm_ratio;
     let ympe_prorated = cpp.ympe * pm_ratio;
-    let ei_max = rates.ei.max_employee;
+    let ei_max = ei_rates.max_employee;
 
     // C: CPP base and first additional for the pay (T4127 Chapter 6). C and EI are
     // functions of the earnings they are on, so the bonus's parts can be taken off them.
@@ -133,7 +160,7 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         let exemption = truncate_cents(cpp.basic_exemption / p);
         let limit_by_max = max_total - pay.ytd_cpp_base_and_first;
         let limit_by_pay = cpp.total_rate * (pensionable - exemption);
-        cents(limit_by_max.min(limit_by_pay).max(Decimal::ZERO))
+        premium(limit_by_max.min(limit_by_pay))
     };
     let c = f.put("C", cpp_on(pay.pensionable));
 
@@ -144,7 +171,7 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         let w = pay.ytd_pensionable.max(ympe_prorated);
         let limit_by_max = max_second - pay.ytd_cpp2;
         let limit_by_pay = (pay.ytd_pensionable + pay.pensionable - w) * cpp.second_rate;
-        cents(limit_by_max.min(limit_by_pay).max(Decimal::ZERO))
+        premium(limit_by_max.min(limit_by_pay))
     };
     f.put("C2", c2);
 
@@ -154,11 +181,26 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
             return Decimal::ZERO;
         }
         let by_max = ei_max - pay.ytd_ei;
-        let by_pay = rates.ei.rate * insurable;
+        let by_pay = ei_rates.rate * insurable;
         cents(by_max.min(by_pay).max(Decimal::ZERO))
     };
     let ei = f.put("EI", ei_on(pay.insurable));
-    let employer_ei = cents(ei * rates.ei.employer_multiplier);
+    let employer_ei = cents(ei * ei_rates.employer_multiplier);
+
+    // QPIP (TP-1015.F-V sections 4.1 and 4.2), on S4.
+    let qpip_earnings = pay.qpip_earnings.unwrap_or(pay.insurable);
+    let (qpip, employer_qpip) = if quebec {
+        let q = &rates.qpip;
+        let employee = premium((q.max_employee - pay.ytd_qpip).min(q.rate * qpip_earnings));
+        let employer = cents(
+            (q.max_employer - pay.ytd_qpip_employer)
+                .min(q.employer_rate * qpip_earnings)
+                .max(Decimal::ZERO),
+        );
+        (f.put("QPIP", employee), f.put("employer QPIP", employer))
+    } else {
+        (Decimal::ZERO, Decimal::ZERO)
+    };
 
     // B' : the pensionable part of the bonus (T4127: exclude non-pensionable income from B).
     let b_pens = pay.bonus.min(pay.pensionable);
@@ -175,10 +217,10 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         (c, ei)
     };
 
-    // F5: CPP additional contributions deductible from taxable income. The first
+    // F5 (F5Q in Quebec): CPP additional contributions deductible from taxable income. The first
     // additional rate (0.01) is the total rate less the base rate.
     let f5 = cents(c * ((cpp.total_rate - cpp.base_rate) / cpp.total_rate) + c2);
-    f.put("F5", f5);
+    f.put(if quebec { "F5Q" } else { "F5" }, f5);
     // F5A = F5 × ((PI − B)/PI); F5B = F5 × (B/PI) (T4127 Chapter 4).
     let (f5a, f5b) = if pay.pensionable > Decimal::ZERO {
         (
@@ -213,7 +255,8 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         (Decimal::ZERO, Decimal::ZERO)
     } else {
         let (base_cpp_annual, ei_annual) = k2_bases(
-            rates,
+            cpp,
+            ei_max,
             p,
             c_reg,
             ei_reg,
@@ -223,6 +266,15 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
             at_max,
         );
         let gross_annual = p * pay.gross_taxable;
+        // K2Q's third term: P × IE × the QPIP rate, the maximum itself from the pay that
+        // reaches it (T4127 Chapter 4). IE here is the QPIP earnings S4.
+        let qpip_annual = if !quebec {
+            Decimal::ZERO
+        } else if qpip + pay.ytd_qpip >= rates.qpip.max_employee {
+            rates.qpip.max_employee
+        } else {
+            (p * qpip_earnings * rates.qpip.rate).min(rates.qpip.max_employee)
+        };
         federal_and_provincial(
             rates,
             pay,
@@ -233,6 +285,7 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
                 a,
                 base_cpp_annual,
                 ei_annual,
+                qpip_annual,
                 gross_annual,
             },
         )
@@ -254,9 +307,10 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         } else {
             // B1's CPP and EI at the rates (T4127's example: 0.0595 × 1,500, 0.0163 × 1,500).
             let b1_cpp = cpp.total_rate * pay.ytd_bonus;
-            let b1_ei = rates.ei.rate * pay.ytd_bonus;
+            let b1_ei = ei_rates.rate * pay.ytd_bonus;
             let (base_w, ei_w) = k2_bases(
-                rates,
+                cpp,
+                ei_max,
                 p,
                 c_reg,
                 ei_reg,
@@ -265,7 +319,9 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
                 max_base,
                 at_max,
             );
-            let (base_o, ei_o) = k2_bases(rates, p, c_reg, ei_reg, b1_cpp, b1_ei, max_base, at_max);
+            let (base_o, ei_o) = k2_bases(
+                cpp, ei_max, p, c_reg, ei_reg, b1_cpp, b1_ei, max_base, at_max,
+            );
             let gross = p * pay.gross_taxable;
             let (t1w, t2w) = federal_and_provincial(
                 rates,
@@ -277,6 +333,7 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
                     a: a_with,
                     base_cpp_annual: base_w,
                     ei_annual: ei_w,
+                    qpip_annual: Decimal::ZERO, // no bonus in Quebec
                     gross_annual: gross + pay.bonus + pay.ytd_bonus,
                 },
             );
@@ -290,6 +347,7 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
                     a: a_without,
                     base_cpp_annual: base_o,
                     ei_annual: ei_o,
+                    qpip_annual: Decimal::ZERO,
                     gross_annual: gross + pay.ytd_bonus,
                 },
             );
@@ -325,6 +383,8 @@ pub(crate) fn run(rates: &RateSet, pay: &Pay) -> Result<Deductions, Error> {
         employer_ei,
         bonus_federal_tax: bonus_federal,
         bonus_provincial_tax: bonus_provincial,
+        qpip,
+        employer_qpip,
         factors: f.0,
     })
 }
@@ -336,6 +396,8 @@ struct RunValues {
     base_cpp_annual: Decimal,
     /// The K2 EI amount for the year, already capped.
     ei_annual: Decimal,
+    /// K2Q's QPIP amount for the year, already capped; zero outside Quebec.
+    qpip_annual: Decimal,
     /// Annual gross employment income for K4 and K4P (T4127 Step 2, K4 footnote).
     gross_annual: Decimal,
 }
@@ -345,7 +407,8 @@ struct RunValues {
 /// that reaches a maximum on, the maximum itself (T4127 Chapter 4 note after K2, and PDOC).
 #[allow(clippy::too_many_arguments)]
 fn k2_bases(
-    rates: &RateSet,
+    cpp: &CppRates,
+    ei_max: Decimal,
     p: Decimal,
     c: Decimal,
     ei: Decimal,
@@ -354,8 +417,7 @@ fn k2_bases(
     max_base: Decimal,
     at_max: (bool, bool),
 ) -> (Decimal, Decimal) {
-    let ratio = rates.cpp.base_rate / rates.cpp.total_rate;
-    let ei_max = rates.ei.max_employee;
+    let ratio = cpp.base_rate / cpp.total_rate;
     let base = if at_max.0 {
         max_base
     } else {
@@ -369,11 +431,12 @@ fn k2_bases(
     (base, ei_annual)
 }
 
-/// Steps 2 to 5: returns (T1, T2), the annual federal and provincial tax deductions.
+/// Steps 2 to 5: returns (T1, T2), the annual federal and provincial tax deductions. Without
+/// `jur_p` (Quebec, or federal only) Steps 4 and 5 are skipped and T2 is zero.
 fn federal_and_provincial(
     rates: &RateSet,
     pay: &Pay,
-    jur_p: &Jurisdiction,
+    jur_p: Option<&Jurisdiction>,
     f: &mut Factors,
     tag: &str,
     v: RunValues,
@@ -382,8 +445,10 @@ fn federal_and_provincial(
         a,
         base_cpp_annual,
         ei_annual,
+        qpip_annual,
         gross_annual,
     } = v;
+    let quebec = pay.province == Province::QC;
 
     // Step 2: federal T3.
     let fed = &rates.federal;
@@ -393,9 +458,9 @@ fn federal_and_provincial(
     f.tagged("K", tag, fb.constant);
     let k1 = f.tagged("K1", tag, cents(low_f * pay.federal_claim));
     let k2 = f.tagged(
-        "K2",
+        if quebec { "K2Q" } else { "K2" },
         tag,
-        cents(low_f * base_cpp_annual + low_f * ei_annual),
+        cents(low_f * base_cpp_annual + low_f * ei_annual + low_f * qpip_annual),
     );
     let k3 = Decimal::ZERO;
     let cea_f = fed.cea.unwrap_or(Decimal::ZERO);
@@ -405,7 +470,17 @@ fn federal_and_provincial(
         tag,
         cents((fb.rate * a - fb.constant - k1 - k2 - k3 - k4).max(Decimal::ZERO)),
     );
-    let t1 = f.tagged("T1", tag, t3); // LCF is not an input, so T1 = T3 − P × 0.
+    // LCF is not an input, so T1 = T3, less the Quebec abatement in Quebec.
+    let t1 = if quebec {
+        cents((t3 - rates.quebec_abatement * t3).max(Decimal::ZERO))
+    } else {
+        t3
+    };
+    let t1 = f.tagged("T1", tag, t1);
+
+    let Some(jur_p) = jur_p else {
+        return (t1, Decimal::ZERO);
+    };
 
     // Steps 4 and 5: provincial T4, V1, V2, S, T2.
     let low_p = jur_p.lowest_rate();

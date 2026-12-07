@@ -98,6 +98,9 @@ fn every_t4032_row_matches_the_engine() {
                     bonus: Decimal::ZERO,
                     ytd_bonus: Decimal::ZERO,
                     ytd_bonus_cpp_additional: Decimal::ZERO,
+                    ytd_qpip: dec!(0),
+                    ytd_qpip_employer: dec!(0),
+                    qpip_earnings: None,
                 })
                 .expect("calculates");
                 let got = nickel(if table == "federal" {

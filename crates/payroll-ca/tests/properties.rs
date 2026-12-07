@@ -44,6 +44,9 @@ fn base(province: Province, gross: Decimal) -> Pay {
         bonus: dec!(0),
         ytd_bonus: dec!(0),
         ytd_bonus_cpp_additional: dec!(0),
+        ytd_qpip: dec!(0),
+        ytd_qpip_employer: dec!(0),
+        qpip_earnings: None,
     }
 }
 
@@ -142,8 +145,12 @@ fn tax_is_never_negative_and_components_add_up() {
 
 #[test]
 fn quebec_is_an_error() {
-    assert_eq!(Province::parse("QC"), Err(Error::QuebecNotSupported));
-    assert_eq!(Province::parse("qc"), Err(Error::QuebecNotSupported));
+    assert_eq!(Province::parse("QC"), Ok(Province::QC));
+    assert_eq!(Province::parse("qc"), Ok(Province::QC));
+    assert_eq!(
+        calculate(&base(Province::QC, dec!(1000.00))),
+        Err(Error::QuebecNotSupported)
+    );
 }
 
 #[test]

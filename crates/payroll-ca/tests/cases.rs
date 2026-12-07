@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
-use payroll_ca::{Pay, Province, calculate, rates};
+use payroll_ca::{Pay, Province, calculate, calculate_federal, rates};
 use rust_decimal::{Decimal, dec};
 
 const COLUMNS: usize = 24;
@@ -80,6 +80,9 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
         bonus: dec!(0),
         ytd_bonus: dec!(0),
         ytd_bonus_cpp_additional: dec!(0),
+        ytd_qpip: dec!(0),
+        ytd_qpip_employer: dec!(0),
+        qpip_earnings: None,
     };
     let expected = Expected {
         federal: amount(f[17])?,
@@ -93,7 +96,13 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
 
 fn check_row(line: &str) -> Result<(), String> {
     let (pay, expected) = parse_row(line)?;
-    let d = calculate(&pay).map_err(|e| e.to_string())?;
+    // Quebec income tax is not calculated yet: a QC row's `expected_provincial` is 0.00.
+    let d = if pay.province == Province::QC {
+        calculate_federal(&pay)
+    } else {
+        calculate(&pay)
+    }
+    .map_err(|e| e.to_string())?;
     let checks = [
         ("federal", d.federal_tax, expected.federal),
         ("provincial", d.provincial_tax, expected.provincial),

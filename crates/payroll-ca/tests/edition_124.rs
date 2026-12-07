@@ -80,6 +80,9 @@ fn pay_2027(province: Province, gross: Decimal) -> Pay {
         bonus: dec!(0),
         ytd_bonus: dec!(0),
         ytd_bonus_cpp_additional: dec!(0),
+        ytd_qpip: dec!(0),
+        ytd_qpip_employer: dec!(0),
+        qpip_earnings: None,
     }
 }
 

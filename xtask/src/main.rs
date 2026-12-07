@@ -16,7 +16,7 @@ mod t4032;
 
 /// Provinces captured in PDOC, in capture order: the first four were captured for the
 /// 123rd edition; the rest were added for the 124th so every province is checked.
-const PROVINCES: [Province; 12] = [
+const PROVINCES: [Province; 13] = [
     Province::ON,
     Province::BC,
     Province::AB,
@@ -29,6 +29,7 @@ const PROVINCES: [Province; 12] = [
     Province::NT,
     Province::NU,
     Province::YT,
+    Province::QC,
 ];
 
 /// Year-to-date figures a case enters in PDOC.
@@ -262,11 +263,16 @@ pub(crate) fn read_corpus(root: &Path) -> Result<Vec<Captured>, String> {
 
 /// Whether every table a case in `province` reads is the same in both editions.
 fn same_tables(a: &RateSet, b: &RateSet, province: Province) -> bool {
-    a.federal == b.federal
-        && a.cpp == b.cpp
-        && a.ei == b.ei
-        && a.province(province) == b.province(province)
-        && (province != Province::ON || a.ohp == b.ohp)
+    let own = if province == Province::QC {
+        // Quebec has no provincial table; QPIP is in its federal tax credit (K2Q).
+        a.qpp == b.qpp
+            && a.ei_quebec == b.ei_quebec
+            && a.qpip == b.qpip
+            && a.quebec_abatement == b.quebec_abatement
+    } else {
+        a.province(province) == b.province(province) && (province != Province::ON || a.ohp == b.ohp)
+    };
+    a.federal == b.federal && a.cpp == b.cpp && a.ei == b.ei && own
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -335,33 +341,42 @@ fn money(d: Decimal) -> String {
 }
 
 /// The year-to-date fields to type into PDOC for a case under `rates` (blank = leave empty).
-fn ytd_inputs(ytd: Ytd, rates: &RateSet) -> Vec<(&'static str, String)> {
+fn ytd_inputs(ytd: Ytd, rates: &RateSet, quebec: bool) -> Vec<(&'static str, String)> {
+    let (plan, plan_ei) = if quebec {
+        (&rates.qpp, &rates.ei_quebec)
+    } else {
+        (&rates.cpp, &rates.ei)
+    };
+    let (contributions, contributions2) = if quebec {
+        ("QPP contributions", "QPP2 contributions")
+    } else {
+        ("CPP contributions", "CPP2 contributions")
+    };
     let (pensionable, cpp, cpp2, insurable, ei) = match ytd {
         Ytd::None => return Vec::new(),
         Ytd::Crossing => {
             let earned = dec!(72000);
-            let per_month = ((dec!(12000) - rates.cpp.basic_exemption / dec!(12))
-                * rates.cpp.total_rate)
-                .round_dp(2);
-            let insurable = earned.min(rates.ei.max_insurable);
-            let ei = (insurable * rates.ei.rate)
+            let per_month =
+                ((dec!(12000) - plan.basic_exemption / dec!(12)) * plan.total_rate).round_dp(2);
+            let insurable = earned.min(plan_ei.max_insurable);
+            let ei = (insurable * plan_ei.rate)
                 .round_dp(2)
-                .min(rates.ei.max_employee);
+                .min(plan_ei.max_employee);
             (earned, (per_month * dec!(6)).floor(), None, insurable, ei)
         }
         Ytd::Maximums => (
-            rates.cpp.yampe,
-            rates.cpp.max_total,
-            Some(rates.cpp.max_second),
-            rates.ei.max_insurable,
-            rates.ei.max_employee,
+            plan.yampe,
+            plan.max_total,
+            Some(plan.max_second),
+            plan_ei.max_insurable,
+            plan_ei.max_employee,
         ),
     };
     vec![
         ("Pensionable earnings", money(pensionable)),
-        ("CPP contributions", money(cpp)),
+        (contributions, money(cpp)),
         (
-            "CPP2 contributions",
+            contributions2,
             cpp2.map(money).unwrap_or_else(|| "(blank)".into()),
         ),
         ("Insurable earnings", money(insurable)),
@@ -443,15 +458,15 @@ fn pdoc_due(root: &Path, provinces: &[Province]) -> Result<(), String> {
         "  - tick none of \"Select any of the following that apply\" (no benefits, deductions,\n    QPP or clergy);"
     );
     println!("  - leave a year-to-date field blank unless a value is listed (PDOC refuses 0).\n");
-    for c in CASES
-        .iter()
-        .filter(|c| due.iter().any(|(_, d)| d.id == c.id))
-    {
+    for (c, quebec) in CASES.iter().flat_map(|c| [(c, false), (c, true)]) {
         let provinces: Vec<String> = due
             .iter()
-            .filter(|(_, d)| d.id == c.id)
+            .filter(|(p, d)| d.id == c.id && (*p == Province::QC) == quebec)
             .map(|(p, _)| format!("{p:?}"))
             .collect();
+        if provinces.is_empty() {
+            continue;
+        }
         let claim = if c.claim_zero {
             "Claim code 0 (no claim amount)".to_string()
         } else {
@@ -475,11 +490,20 @@ fn pdoc_due(root: &Path, provinces: &[Province]) -> Result<(), String> {
                 format!("{claim} ({})", money(latest.federal.basic_amount))
             },
         );
-        field("Provincial amount from TD1", &claim);
-        if c.cpp_exempt {
+        field(
+            "Provincial amount from TD1",
+            if quebec {
+                "N/A (PDOC does not calculate Quebec tax)"
+            } else {
+                &claim
+            },
+        );
+        if c.cpp_exempt && quebec {
+            field("QPP", "exempt");
+        } else if c.cpp_exempt {
             field("CPP", "exempt (employee aged 70)");
         }
-        let ytd = ytd_inputs(c.ytd, latest);
+        let ytd = ytd_inputs(c.ytd, latest, quebec);
         if ytd.is_empty() {
             field("Year-to-date amounts", "all blank");
         }
@@ -611,6 +635,38 @@ mod tests {
     }
 
     #[test]
+    fn a_quebec_table_change_is_due_only_in_quebec() {
+        for change in [
+            (|s: &mut RateSet| s.qpp.ympe += dec!(100)) as fn(&mut RateSet),
+            |s| s.ei_quebec.rate += dec!(0.0001),
+            |s| s.qpip.rate += dec!(0.0001),
+            |s| s.quebec_abatement += dec!(0.001),
+        ] {
+            let all = next_edition(change);
+            let rows = captured_on(all[0].edition);
+            assert_eq!(
+                state_of(&all, &rows, false, Province::QC, "c1"),
+                State::Capture
+            );
+            assert_eq!(
+                state_of(&all, &rows, false, Province::ON, "c1"),
+                State::Unchanged(all[0].edition)
+            );
+        }
+    }
+
+    #[test]
+    fn quebec_year_to_date_maximums_are_qpp_and_quebec_ei() {
+        let max: Vec<(&str, String)> = ytd_inputs(Ytd::Maximums, &editions()[1], true);
+        let values: Vec<&str> = max.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(
+            values,
+            ["87,400.00", "4,611.60", "428.00", "70,800.00", "913.32"]
+        );
+        assert_eq!(max[1].0, "QPP contributions");
+    }
+
+    #[test]
     fn the_ontario_health_premium_is_ontario_only() {
         let all = next_edition(|set| set.ohp[0].cap += dec!(1));
         let rows = captured_on(all[0].edition);
@@ -662,7 +718,7 @@ mod tests {
     #[test]
     fn year_to_date_inputs_for_the_123rd_edition() {
         let ed = &editions()[0];
-        let crossing: Vec<String> = ytd_inputs(Ytd::Crossing, ed)
+        let crossing: Vec<String> = ytd_inputs(Ytd::Crossing, ed, false)
             .into_iter()
             .map(|(_, v)| v)
             .collect();
@@ -670,7 +726,7 @@ mod tests {
             crossing,
             ["72,000.00", "4,179.00", "(blank)", "68,900.00", "1,123.07"]
         );
-        let max: Vec<String> = ytd_inputs(Ytd::Maximums, ed)
+        let max: Vec<String> = ytd_inputs(Ytd::Maximums, ed, false)
             .into_iter()
             .map(|(_, v)| v)
             .collect();

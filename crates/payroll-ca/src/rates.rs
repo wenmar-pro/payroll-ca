@@ -133,6 +133,19 @@ pub struct EiRates {
     pub employer_multiplier: Decimal,
 }
 
+/// Table 8.8: Quebec Parental Insurance Plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QpipRates {
+    /// Maximum annual insurable earnings.
+    pub max_insurable: Decimal,
+    /// Employee and employer rates.
+    pub rate: Decimal,
+    pub employer_rate: Decimal,
+    /// Maximum annual employee and employer premiums.
+    pub max_employee: Decimal,
+    pub max_employer: Decimal,
+}
+
 /// A basic personal amount that phases out with net income NI (= A + HD), as the BPAF
 /// and BPAMB formulas of T4127 Chapter 2 define it:
 ///
@@ -172,6 +185,13 @@ pub struct RateSet {
     pub provinces: Vec<(Province, Jurisdiction)>,
     pub cpp: CppRates,
     pub ei: EiRates,
+    /// Quebec Pension Plan, in the shape of `cpp`.
+    pub qpp: CppRates,
+    /// EI for employment in Quebec.
+    pub ei_quebec: EiRates,
+    pub qpip: QpipRates,
+    /// Share of the basic federal tax T3 abated for employees in Quebec (0.165).
+    pub quebec_abatement: Decimal,
     /// Ontario Health Premium bands (V2), ascending by `lower`.
     pub ohp: Vec<OhpBand>,
     /// Federal basic personal amount formula (BPAF). Yukon's BPAYT is the same formula.
@@ -181,13 +201,14 @@ pub struct RateSet {
 }
 
 impl RateSet {
-    /// The tables for a provincial or territorial jurisdiction.
+    /// The tables for a provincial or territorial jurisdiction. Quebec has none: calling
+    /// this with `Province::QC` panics.
     pub fn province(&self, province: Province) -> &Jurisdiction {
         self.provinces
             .iter()
             .find(|(p, _)| *p == province)
             .map(|(_, j)| j)
-            .expect("every Province has a jurisdiction in each rate set")
+            .expect("every Province but QC has a jurisdiction in each rate set")
     }
 
     /// Federal basic personal amount (BPAF) at net income `ni` (A + HD), for TC when no

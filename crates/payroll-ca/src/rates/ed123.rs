@@ -15,6 +15,8 @@
 //!   aeeb9f2c042c11bb80ff744aa59edab56de43e523ef11109dd7985124a84448b
 //! - `ei-01-26e.csv` (Table 8.7), sha256
 //!   524162a6e1e62a7b2bdfe304a29f337273d03277519521a3cd380ec8e2fb0d1f
+//! - `qpip-01-26e.csv` (Table 8.8), sha256
+//!   41b73748b7559902360f5e03eecdc133f82e3c25f54922452d2d3632b4e886d5
 //!
 //! Text rules that are not in the CSVs (January 2026 text, Chapters 4 to 7; July 2026
 //! text for the BC reduction and the BC, NL and PE prorated items) are cited at each item.
@@ -26,8 +28,8 @@ use rust_decimal::Decimal;
 use rust_decimal::dec;
 
 use super::{
-    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, RateSet, Reduction, Supplemental,
-    Surtax,
+    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, QpipRates, RateSet, Reduction,
+    Supplemental, Surtax,
 };
 use crate::Province;
 
@@ -277,6 +279,35 @@ pub fn rate_set() -> RateSet {
             max_employee: dec!(1123.07),
             employer_multiplier: dec!(1.4),
         },
+        // QPP: Tables 8.3 to 8.6, row "QPP (QC)".
+        qpp: CppRates {
+            ympe: dec!(74600),
+            yampe: dec!(85000),
+            basic_exemption: dec!(3500),
+            base_rate: dec!(0.053),
+            total_rate: dec!(0.063),
+            max_base: dec!(3768.30),
+            max_total: dec!(4479.30),
+            second_rate: dec!(0.04),
+            max_second: dec!(416),
+        },
+        // Table 8.7, row "QC".
+        ei_quebec: EiRates {
+            max_insurable: dec!(68900),
+            rate: dec!(0.013),
+            max_employee: dec!(895.70),
+            employer_multiplier: dec!(1.4),
+        },
+        // Table 8.8.
+        qpip: QpipRates {
+            max_insurable: dec!(103000),
+            rate: dec!(0.0043),
+            employer_rate: dec!(0.00602),
+            max_employee: dec!(442.90),
+            max_employer: dec!(620.06),
+        },
+        // Table 8.2, row "QC", column "Abatement".
+        quebec_abatement: dec!(0.165),
         // Table 8.1 Ontario Health Premium; Option 1 text, Step 5, Ontario.
         ohp: vec![
             OhpBand {

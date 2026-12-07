@@ -15,6 +15,8 @@
 //!   cde7c03f18146d3cbe2c48f75f0e01a25e85e418e2cd57188ab13cbeb16b6dc1
 //! - `ei-01-27e.csv` (Table 8.7), sha256
 //!   4aecd1e414c92868ba33ee63ed62e990f7a9b8579cd4d06480005703020b64f2
+//! - `qpip-01-27e.csv` (Table 8.8), sha256
+//!   440074c131230335c3a6963c4494fc57d9030eaf201e6c610f9b344d3b3df34c
 //! - `t4127-01-27e.pdf` (the January 2027 text, full Option 1 formulas), sha256
 //!   8eedff2b13103e4986a65006aff9964c9aadc388ae7814152e60cbcff04a273b
 //!
@@ -31,8 +33,8 @@ use rust_decimal::Decimal;
 use rust_decimal::dec;
 
 use super::{
-    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, RateSet, Reduction, Supplemental,
-    Surtax,
+    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, QpipRates, RateSet, Reduction,
+    Supplemental, Surtax,
 };
 use crate::Province;
 
@@ -284,6 +286,35 @@ pub fn rate_set() -> RateSet {
             max_employee: dec!(1161.12),
             employer_multiplier: dec!(1.4),
         },
+        // QPP: Tables 8.3 to 8.6, row "QPP (QC)".
+        qpp: CppRates {
+            ympe: dec!(76700),
+            yampe: dec!(87400),
+            basic_exemption: dec!(3500),
+            base_rate: dec!(0.053),
+            total_rate: dec!(0.063),
+            max_base: dec!(3879.60),
+            max_total: dec!(4611.60),
+            second_rate: dec!(0.04),
+            max_second: dec!(428),
+        },
+        // Table 8.7, row "QC".
+        ei_quebec: EiRates {
+            max_insurable: dec!(70800),
+            rate: dec!(0.0129),
+            max_employee: dec!(913.32),
+            employer_multiplier: dec!(1.4),
+        },
+        // Table 8.8.
+        qpip: QpipRates {
+            max_insurable: dec!(106000),
+            rate: dec!(0.0043),
+            employer_rate: dec!(0.00602),
+            max_employee: dec!(455.80),
+            max_employer: dec!(638.12),
+        },
+        // Table 8.2, row "QC", column "Abatement".
+        quebec_abatement: dec!(0.165),
         // Step 5, Ontario (V2): unchanged from 2026.
         ohp: vec![
             OhpBand {

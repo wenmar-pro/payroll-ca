@@ -49,6 +49,7 @@ fn province_named(name: &str) -> Result<Province, String> {
         "Nunavut" => Province::NU,
         "Ontario" => Province::ON,
         "Prince Edward Island" => Province::PE,
+        "Quebec" => Province::QC,
         "Saskatchewan" => Province::SK,
         "Yukon" => Province::YT,
         other => return Err(format!("unknown province {other:?}")),
@@ -101,13 +102,13 @@ fn amount(text: &str, label: &str, n: usize) -> Result<Decimal, String> {
         .map_err(|e| format!("{label:?}: {token:?}: {e}"))
 }
 
-/// A TD1 claim amount; PDOC prints claim code 0 as "No Claim Amount (Claim Code 0)".
+/// A TD1 claim amount; PDOC prints claim code 0 as "No Claim Amount (Claim Code 0)", and
+/// "N/A" for the provincial claim in Quebec.
 fn claim(text: &str, label: &str) -> Result<Decimal, String> {
     let no_claim = text.lines().map(str::trim_start).any(|line| {
         line.strip_prefix(label).is_some_and(|rest| {
-            rest.trim_start_matches(':')
-                .trim()
-                .starts_with("No Claim Amount")
+            let value = rest.trim_start_matches(':').trim();
+            value.starts_with("No Claim Amount") || value == "N/A"
         })
     });
     if no_claim {
@@ -118,10 +119,29 @@ fn claim(text: &str, label: &str) -> Result<Decimal, String> {
 }
 
 fn parse(text: &str) -> Result<Page, String> {
+    let province = province_named(after(text, &either(text, "Province of employment"))?)?;
+    // A Quebec page says QPP where the others say CPP, with a footnote mark after the
+    // deductions. It shows no QPIP.
+    let quebec = province == Province::QC;
+    let [contributions, contributions2, deductions, deductions2] = if quebec {
+        [
+            "QPP contributions",
+            "QPP2 contributions",
+            "QPP deductions (1)",
+            "QPP2 deductions (1)",
+        ]
+    } else {
+        [
+            "CPP contributions",
+            "CPP2 contributions",
+            "CPP deductions",
+            "CPP2 deductions",
+        ]
+    };
     // A CPP-exempt result lists "CPP contributions  Exempt" and drops the pensionable
     // earnings and CPP2 year-to-date lines.
     let cpp_exempt = text.lines().map(str::trim).any(|line| {
-        line.strip_prefix("CPP contributions")
+        line.strip_prefix(contributions)
             .is_some_and(|rest| rest.trim() == "Exempt")
     });
     let ytd = |label| {
@@ -144,20 +164,20 @@ fn parse(text: &str) -> Result<Page, String> {
             .to_string())
     };
     Ok(Page {
-        province: province_named(after(text, &either(text, "Province of employment"))?)?,
+        province,
         pay_date: first_word("Date the employee is paid")?,
         periods,
         gross: amount(text, "Salary or wages income", 0)?,
         federal_claim: claim(text, "Federal amount from TD1")?,
         provincial_claim: claim(text, &either(text, "Provincial amount from TD1"))?,
         ytd_pensionable: ytd("Pensionable earnings")?,
-        ytd_cpp: ytd("CPP contributions")?,
-        ytd_cpp2: ytd("CPP2 contributions")?,
+        ytd_cpp: ytd(contributions)?,
+        ytd_cpp2: ytd(contributions2)?,
         ytd_ei: amount(text, "EI premiums", 0)?,
         federal: amount(text, "Federal tax deduction", 0)?,
         provincial: amount(text, &either(text, "Provincial tax deduction"), 0)?,
-        cpp: amount(text, "CPP deductions", 0)?,
-        cpp2: amount(text, "CPP2 deductions", 0)?,
+        cpp: amount(text, deductions, 0)?,
+        cpp2: amount(text, deductions2, 0)?,
         ei: amount(text, "EI deductions", 0)?,
         cpp_exempt,
         saved_on: text
@@ -242,13 +262,7 @@ pub fn import(root: &Path) -> Result<(), String> {
 
     let mut rows = Vec::new();
     let mut errors = Vec::new();
-    let mut quebec = Vec::new();
     for name in &names {
-        // The crate does not calculate Quebec yet; its captures are kept, not imported.
-        if name.starts_with("QC-") {
-            quebec.push(name.as_str());
-            continue;
-        }
         let Some((prov, case)) = name.trim_end_matches(".pdf").split_once('-') else {
             errors.push(format!("{name}: expected <province>-<case>.pdf"));
             continue;
@@ -293,12 +307,6 @@ pub fn import(root: &Path) -> Result<(), String> {
         fs::write(&csv, text).map_err(|e| format!("{}: {e}", csv.display()))?;
     }
     println!("{} row(s) added to {}", rows.len(), csv.display());
-    if !quebec.is_empty() {
-        println!(
-            "Kept, not imported (Quebec is not calculated yet): {}",
-            quebec.join(" ")
-        );
-    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -392,6 +400,46 @@ mod tests {
     fn rows_have_every_corpus_column() {
         let r = parse(C6).expect("parses");
         assert_eq!(row(123, &r).split(',').count(), HEADER.split(',').count());
+    }
+
+    /// As C6, for a Quebec result (`reference/pdoc/124/QC-c1.pdf`).
+    const QC: &str = "
+                          Payroll Deductions Online Calculator
+ Employee's name:                                    ZZ Test
+ Pay period frequency:                               Weekly (52 pay periods a year)
+ Date the employee is paid:                          2027-01-15 (YYYY-MM-DD)
+ Province of employment:                             Quebec
+ Federal amount from TD1:                            Minimum - 16,879.00 (Claim Code 1)
+ Provincial amount from TD1:                         N/A
+ Salary or wages income                                               800.00
+ Federal tax deduction                        45.11
+ Provincial tax deduction                      0.00
+ QPP deductions (1)                                                    46.16
+ QPP2 deductions (1)                                                    0.00
+ EI deductions                                                         10.32
+ Deductions for QPP additional contribution                             7.33
+ Taxable income for the pay period                                    792.67
+ Pensionable earnings for the pay period                              800.00
+ Insurable earnings for the pay period                                800.00
+ Year-to-Date Amounts               Inputted Value       Total for this Record
+ Pensionable earnings                         0.00               800.00
+ QPP contributions                            0.00                46.16
+ QPP2 contributions                           0.00                 0.00
+ Insurable earnings                           0.00               800.00
+ EI premiums                                  0.00                10.32
+(1) For QPP, this amount should be remitted to Revenu Québec.
+ Created by the Payroll Deductions Online Calculator   Page 1 of 1   Saved on 2026-12-07
+";
+
+    #[test]
+    fn a_quebec_page_becomes_a_corpus_row() {
+        let r = parse(QC).expect("parses");
+        assert!(!r.cpp_exempt);
+        check("QC-c1.pdf", Province::QC, "c1", &r).expect("is c1");
+        assert_eq!(
+            row(124, &r),
+            "124,QC,2027-01-15,52,800.00,800.00,800.00,16879.00,0.00,0.00,0.00,0.00,0.00,false,false,,0.00,45.11,0.00,46.16,0.00,10.32,PDOC 2026-12-07,2026-12-07"
+        );
     }
 
     #[test]
