@@ -12,13 +12,13 @@ from 2026-07-01 to 2027-12-31:
 The pay date selects the edition, so a payroll run dated in 2027 uses the 2027 tables
 without any change on the caller's side.
 
-Quebec has its own income tax, held for 2026 only: see [Quebec](#quebec).
+Quebec has its own income tax, held for 2026 and 2027: see [Quebec](#quebec).
 
 The crate is a Rust library. It does no I/O. It computes, for one pay:
 
 - federal income tax and provincial or territorial income tax (every province and
   territory, including Ontario surtax and Health Premium, the Ontario and British Columbia
-  tax reductions, and Quebec income tax for 2026), including the tax on a bonus or other
+  tax reductions, and Quebec income tax for 2026 and 2027), including the tax on a bonus or other
   non-periodic payment (not in Quebec), by T4127's regular bonus calculation;
 - employee CPP (base and first additional), CPP2 (second additional) and EI premiums,
   with RPP/RRSP (F), support (F2), union dues (U1) and the prescribed-zone deduction
@@ -36,13 +36,12 @@ Every named T4127 factor used in a calculation is returned, so a result can be e
 - QPIP, employee and employer (`qpip`, `employer_qpip`), by Revenu Québec's TP-1015.F-V;
 - federal income tax, with the QPP, EI and QPIP credits (K2Q) and the 16.5% abatement;
 - Quebec income tax (in `provincial_tax`), by the regular-payment formulas of
-  [TP-1015.F-V](https://www.revenuquebec.ca/documents/en/formulaires/tp/TP-1015.F-V%282026-01%29.pdf)
-  section 2.1.1. Its factors are returned with a `Q:` prefix (`Q:I`, `Q:H`, `Q:CSA`, `Q:T`,
-  `Q:K`, `Q:E`, `Q:Y`, `Q:A`).
+  [TP-1015.F-V](https://www.revenuquebec.ca/documents/en/formulaires/tp/TP-1015.F-V%282027-01%29.pdf)
+  section 2.1.1 (2026 values from the 2026-01 guide). Its factors are returned with a `Q:`
+  prefix (`Q:I`, `Q:H`, `Q:CSA`, `Q:T`, `Q:K`, `Q:E`, `Q:Y`, `Q:A`).
 
-**Quebec income tax tables are held for 2026 only** (pay dates 2026-07-01 to 2026-12-31).
-Revenu Québec has not published its 2027 guide, so `calculate` of a Quebec pay dated in 2027
-is `Error::QuebecTablesUnavailable`. `calculate_federal(&pay)` gives everything except Quebec
+**Quebec income tax tables are held for 2026 and 2027**, the crate's whole range
+(2026-07-01 to 2027-12-31). `calculate_federal(&pay)` gives everything except Quebec
 income tax for every date the crate covers.
 
 For a Quebec pay, `ytd_cpp_base_and_first` is the QPP contributed earlier this year (DQ),
@@ -74,7 +73,7 @@ import { calculate, calculate_federal, edition, edition_for } from "@wenmar/payr
 
 const deductions = calculate({
   pay_date: "2027-01-15",          // YYYY-MM-DD; selects the edition
-  province: "ON",                  // two-letter code; "QC" income tax is 2026 only
+  province: "ON",                  // two-letter code
   periods_per_year: 26,            // P
   gross_taxable: "2400.00",        // I; decimals are strings
   pensionable: "2400.00",          // PI
@@ -133,7 +132,7 @@ The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
 - **Option 1 only.** Option 2 (cumulative averaging) is not implemented, and neither are
   the commission method and the optional year-to-date bonus method; a bonus is taxed by
   the regular bonus calculation.
-- **Quebec.** Quebec income tax is 2026 only (see [Quebec](#quebec)). Not modelled:
+- **Quebec.** Quebec income tax covers 2026 and 2027 (see [Quebec](#quebec)). Not modelled:
   employees transferred into or out of Quebec during the year (K2R, K2RQ and the mixes of D
   and DQ), commission formulas, a bonus or other lump sum on a Quebec pay (an error), and
   TP-1015.F-V's J1, K1, Q and Q1 (authorized deductions and credits, and labour-fund shares),

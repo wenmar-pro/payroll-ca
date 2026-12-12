@@ -148,15 +148,21 @@ fn tax_is_never_negative_and_components_add_up() {
 }
 
 #[test]
-fn quebec_in_2027_is_an_error() {
+fn quebec_after_2027_is_an_error() {
     assert_eq!(Province::parse("QC"), Ok(Province::QC));
     assert_eq!(Province::parse("qc"), Ok(Province::QC));
     let mut pay = base(Province::QC, dec!(1000.00));
     assert!(calculate(&pay).is_ok());
     pay.pay_date = NaiveDate::from_ymd_opt(2027, 1, 15).unwrap();
+    assert!(calculate(&pay).is_ok());
+    pay.pay_date = NaiveDate::from_ymd_opt(2028, 1, 1).unwrap();
     assert_eq!(
         calculate(&pay),
-        Err(Error::QuebecTablesUnavailable { date: pay.pay_date })
+        Err(Error::DateOutOfRange {
+            date: pay.pay_date,
+            effective: NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+            valid_until: NaiveDate::from_ymd_opt(2027, 12, 31).unwrap(),
+        })
     );
 }
 

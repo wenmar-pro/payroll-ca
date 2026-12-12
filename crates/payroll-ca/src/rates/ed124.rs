@@ -34,8 +34,8 @@ use rust_decimal::Decimal;
 use rust_decimal::dec;
 
 use super::{
-    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, QpipRates, RateSet, Reduction,
-    Supplemental, Surtax,
+    Bracket, CppRates, EiRates, Jurisdiction, OhpBand, PhaseOut, QpipRates, QuebecRates, RateSet,
+    Reduction, Supplemental, Surtax,
 };
 use crate::Province;
 
@@ -346,8 +346,23 @@ pub fn rate_set() -> RateSet {
         },
         // Table 8.2, row "QC", column "Abatement".
         quebec_abatement: dec!(0.165),
-        // Revenu Québec's 2027 TP-1015.F-V is not published yet (2026-12-07); see plan 4.
-        quebec: None,
+        // TP-1015.F-V (2027-01) section 2.1.1, line numbers of its `pdftotext -layout` text.
+        quebec: Some(QuebecRates {
+            // Step 2, the T and K table (lines 463 to 466).
+            brackets: vec![
+                br(dec!(0), dec!(0.14), dec!(0)),
+                br(dec!(56055), dec!(0.19), dec!(2802)),
+                br(dec!(112105), dec!(0.24), dec!(8408)),
+                br(dec!(136410), dec!(0.2575), dec!(10795)),
+            ],
+            // Step 2, variable E1 (line 501).
+            basic_amount: dec!(19549),
+            // Step 1, variable H (line 391).
+            worker_deduction_rate: dec!(0.06),
+            worker_deduction_max: dec!(1495),
+            // Step 2, Y (line 457).
+            credit_rate: dec!(0.14),
+        }),
         // Step 5, Ontario (V2): unchanged from 2026.
         ohp: vec![
             OhpBand {

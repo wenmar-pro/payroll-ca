@@ -1,5 +1,5 @@
-//! Quebec income tax in `provincial_tax`, by Revenu Québec's TP-1015.F-V (2026-01), section
-//! 2.1.1, regular payments.
+//! Quebec income tax in `provincial_tax`, by Revenu Québec's TP-1015.F-V (2026-01 and
+//! 2027-01), section 2.1.1, regular payments. The 2027 tests are at the end of the file.
 //!
 //! Base case, Revenu Québec's Appendix 1: gross 4,000.00 every two weeks (P = 26), RPP
 //! 200.00 per pay, E = 21,830.
@@ -214,21 +214,80 @@ fn the_totals_add_up_and_the_federal_side_is_unchanged() {
     assert_eq!(d.total_tax, d.federal_tax + d.provincial_tax + dec!(10.00));
 }
 
+/// 2027, the guide's Appendix 1: gross 4,100.00 every two weeks (P = 26), RPP
+/// 200.00 per pay, E = 21,830, dated 2027-01-15.
+///
+/// Last 4 pay periods (QPP and QPP2 at their 2027 maximums, so CSA = 0):
+///
+/// H = min(0.06 × 4,100, 1,495 / 26 = 57.50) = 57.50
+/// I = 26 × (4,100 − 200 − 57.50 − 0) = 99,905.00 (T = 0.19, K = 2,802)
+/// Y = 0.19 × 99,905 − 2,802 − 0.14 × 21,830 = 13,123.75
+/// A = 13,123.75 / 26 = 504.759... → 504.76
+///
+/// First pay periods, without the appendix's labour-fund shares (Q and Q1 are not inputs;
+/// the appendix subtracts a further 390 + 585 from Y):
+///
+/// C   = 0.063 × (4,100 − 134.61) = 249.819... → 249.82
+/// CSA = 249.82 × (0.01 / 0.063) = 39.654... → 39.65
+/// I   = 26 × (4,100 − 200 − 57.50 − 39.65) = 98,874.10
+/// Y   = 0.19 × 98,874.10 − 2,802 − 3,056.20 = 12,927.88
+/// A   = 12,927.88 / 26 = 497.226... → 497.23
+fn first_pays_2027() -> Pay {
+    let mut pay = Pay::new(date(2027, 1, 15), Province::QC, 26);
+    pay.gross_taxable = dec!(4100.00);
+    pay.pensionable = dec!(4100.00);
+    pay.insurable = dec!(4100.00);
+    pay.federal_claim = dec!(16879.00);
+    pay.provincial_claim = dec!(21830.00);
+    pay.rpp_rrsp = dec!(200.00);
+    pay
+}
+
+/// The 2027 appendix's last 4 pay periods: QPP and QPP2 are at their 2027 maximums.
+fn last_pays_2027() -> Pay {
+    let mut pay = first_pays_2027();
+    pay.ytd_cpp_base_and_first = dec!(4611.60);
+    pay.ytd_cpp2 = dec!(428.00);
+    pay.ytd_pensionable = dec!(88000.00);
+    pay
+}
+
 #[test]
-fn there_are_no_2027_tables_yet() {
-    let mut pay = last_pays();
-    pay.pay_date = date(2027, 1, 15);
-    let error = calculate(&pay).unwrap_err();
+fn revenu_quebec_2027_appendix_1_last_pay_periods() {
+    let d = calculate(&last_pays_2027()).unwrap();
+    assert_eq!(d.cpp, dec!(0));
+    assert_eq!(d.cpp2, dec!(0));
+    assert_eq!(factor(&d, "Q:H"), dec!(57.50));
+    assert_eq!(factor(&d, "Q:CSA"), dec!(0));
+    assert_eq!(factor(&d, "Q:I"), dec!(99905.00));
+    assert_eq!(factor(&d, "Q:T"), dec!(0.19));
+    assert_eq!(factor(&d, "Q:K"), dec!(2802));
+    assert_eq!(factor(&d, "Q:E"), dec!(21830));
+    assert_eq!(factor(&d, "Q:Y"), dec!(13123.75));
+    assert_eq!(factor(&d, "Q:A"), dec!(504.76));
+    assert_eq!(d.provincial_tax, dec!(504.76));
+}
+
+#[test]
+fn revenu_quebec_2027_appendix_1_first_pay_periods() {
+    let d = calculate(&first_pays_2027()).unwrap();
+    assert_eq!(d.cpp, dec!(249.82));
+    assert_eq!(factor(&d, "Q:CSA"), dec!(39.65));
+    assert_eq!(factor(&d, "Q:I"), dec!(98874.10));
+    assert_eq!(factor(&d, "Q:Y"), dec!(12927.88));
+    assert_eq!(d.provincial_tax, dec!(497.23));
+}
+
+#[test]
+fn after_the_124th_edition_a_quebec_pay_is_out_of_range() {
+    let mut pay = last_pays_2027();
+    pay.pay_date = date(2028, 1, 1);
     assert_eq!(
-        error,
-        Error::QuebecTablesUnavailable {
-            date: date(2027, 1, 15)
-        }
+        calculate(&pay),
+        Err(Error::DateOutOfRange {
+            date: date(2028, 1, 1),
+            effective: date(2026, 7, 1),
+            valid_until: date(2027, 12, 31),
+        })
     );
-    assert_eq!(
-        error.to_string(),
-        "Quebec income tax tables for 2027-01-15 are not in this crate yet \
-         (Revenu Québec has not published them)"
-    );
-    assert!(calculate_federal(&pay).is_ok());
 }

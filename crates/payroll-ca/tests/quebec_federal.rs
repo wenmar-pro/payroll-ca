@@ -214,10 +214,15 @@ fn outside_quebec_only_the_provincial_tax_is_left_out() {
 
 #[test]
 fn what_quebec_does_not_do_yet_is_an_error() {
+    // A pay date after the 124th edition is out of range (2027 Quebec tables are held).
+    let mut pay = quebec();
+    pay.pay_date = date(2028, 1, 1);
     assert_eq!(
-        calculate(&quebec()),
-        Err(Error::QuebecTablesUnavailable {
-            date: date(2027, 1, 15)
+        calculate(&pay),
+        Err(Error::DateOutOfRange {
+            date: date(2028, 1, 1),
+            effective: date(2026, 7, 1),
+            valid_until: date(2027, 12, 31),
         })
     );
 

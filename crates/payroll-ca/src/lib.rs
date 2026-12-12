@@ -6,9 +6,9 @@
 //!
 //! Quebec: [`calculate`] gives the federal tax, QPP, QPP2, EI at the Quebec rate, QPIP and
 //! Quebec income tax (Revenu Québec's TP-1015.F-V, regular payments). The Quebec income tax
-//! tables are held for 2026 only: a later Quebec pay is `Error::QuebecTablesUnavailable`
-//! from [`calculate`], while [`calculate_federal`] still gives everything but Quebec income
-//! tax. Results are computed from the published formulas and are not guaranteed; the
+//! tables are held for 2026 and 2027, the crate's whole range; [`calculate_federal`] gives
+//! everything but Quebec income tax. Results are computed from the published formulas and
+//! are not guaranteed; the
 //! employer remains liable to CRA (and, in Quebec, to Revenu Québec).
 //! Money is `rust_decimal::Decimal` throughout; the crate does no I/O.
 
@@ -245,8 +245,8 @@ pub enum Error {
     /// No longer returned: Quebec income tax is calculated. Kept so that code matching on it
     /// still compiles.
     QuebecNotSupported,
-    /// The crate has no Quebec income tax tables for this pay date: Revenu Québec has not
-    /// published them. [`calculate_federal`] still works.
+    /// No longer returned: Quebec income tax is calculated for every edition the crate
+    /// holds. Kept so that code matching on it still compiles.
     QuebecTablesUnavailable {
         date: NaiveDate,
     },
@@ -293,8 +293,7 @@ impl std::error::Error for Error {}
 /// Calculate the CPP, CPP2, EI and income tax deductions for one pay (T4127 Option 1).
 ///
 /// For a Quebec pay the income tax in `provincial_tax` is Revenu Québec's
-/// (TP-1015.F-V section 2.1.1). A Quebec pay whose Quebec tables the crate does not hold is
-/// `Err(Error::QuebecTablesUnavailable)`: see [`calculate_federal`].
+/// (TP-1015.F-V section 2.1.1), held for every edition the crate holds.
 pub fn calculate(pay: &Pay) -> Result<Deductions, Error> {
     let rates = rates::rate_set_for(pay.pay_date)?;
     calc::run(rates, pay, true)
