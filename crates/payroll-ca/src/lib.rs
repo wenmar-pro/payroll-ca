@@ -272,7 +272,7 @@ impl fmt::Display for Error {
             }
             Error::QuebecTablesUnavailable { date } => write!(
                 f,
-                "Quebec income tax tables for {date} are not in this crate yet (Revenu Québec has not published them)"
+                "Quebec income tax tables for {date} are not in this crate"
             ),
             Error::UnknownProvince(code) => write!(f, "unknown province or territory: {code:?}"),
             Error::DateOutOfRange {

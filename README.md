@@ -118,9 +118,8 @@ Fields after `additional_tax` may be left out (zero).
 
 `calculate_federal(pay)` takes the same object (see [Quebec](#quebec)).
 
-Both throw an `Error` whose message says why: an unknown province, invalid input, a
-pay date that no edition covers, or (`calculate` only) a Quebec pay dated when the Quebec
-tables are not held. Input field names are exactly the snake_case names
+Both throw an `Error` whose message says why: an unknown province, invalid input, or a
+pay date that no edition covers. Input field names are exactly the snake_case names
 above. Output fields are `federal_tax`, `provincial_tax`, `total_tax`, `cpp`, `cpp2`, `ei`,
 `employer_cpp`, `employer_cpp2`, `employer_ei`, `bonus_federal_tax`, `bonus_provincial_tax`,
 `qpip` and `employer_qpip` (all decimal strings) and `factors`.
@@ -154,7 +153,8 @@ The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
   T4127's Chapter 2 indexing worksheet with Table 8.2's index rate for `year` (`province: None`
   for the federal claim). BC (2027), Manitoba and PEI are not indexed and Quebec's claim is
   Revenu Québec's: the claim comes back unchanged. The worksheet rounds the indexed claim, so it
-  can differ by a dollar from CRA's published basic amount. Which claims to index, and when, is
+  can differ by a dollar from CRA's published basic amount, or more where the legislated amount
+  also changes (SK's +$500). Which claims to index, and when, is
   the caller's.
 - **Results are not guaranteed.** The formulas are approved by CRA, but the calculation is
   this crate's implementation of them. The employer remains liable to CRA for the amounts it
@@ -236,7 +236,7 @@ cargo fmt --all --check
   and BPAMB formulas and each claim code 1 credit against CRA's claim-code tables, and checks
   that the edition changes on January 1.
 - `tests/properties.rs` holds deterministic sweeps: CPP, CPP2 and EI stop at their maxima,
-  tax is never negative, `calculate` of a 2027 Quebec pay and unknown provinces are errors, dates
+  tax is never negative, `calculate` of a Quebec pay after 2027 and unknown provinces are errors, dates
   outside the edition are errors, and the age window for CPP is applied.
 - `tests/quebec_federal.rs` checks a Quebec case worked by hand (and captured in PDOC), the
   QPP, EI and QPIP maximums, and a full 2027 year.

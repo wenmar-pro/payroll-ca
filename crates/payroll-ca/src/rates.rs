@@ -74,8 +74,9 @@ pub struct OhpBand {
 pub struct Jurisdiction {
     /// Table 8.1 brackets, ascending. The first bracket's rate is the lowest rate.
     pub brackets: Vec<Bracket>,
-    /// Basic personal amount (Table 8.2) used when no TD1 is on file. Informational
-    /// for callers; the calculation uses `Pay::federal_claim` / `provincial_claim`.
+    /// Basic personal amount (Table 8.2) used when no TD1 is on file. The calculation
+    /// uses `Pay::federal_claim` / `provincial_claim`, or this amount when the matching
+    /// `*_claim_basic` flag is on.
     pub basic_amount: Decimal,
     /// Table 8.2's "Index rate" of the edition's year: the rate that took last year's
     /// personal amounts to this year's (T4127 Chapter 2, Option 1 indexing). `None` where the
@@ -184,8 +185,8 @@ impl PhaseOut {
 pub struct QuebecRates {
     /// Rate T and constant K by annual taxable income I, ascending.
     pub brackets: Vec<Bracket>,
-    /// Basic personal amount (E when no TP-1015.3-V is on file). Informational: the
-    /// calculation uses the claim it is given.
+    /// Basic personal amount (E when no TP-1015.3-V is on file). The calculation uses
+    /// the claim it is given, or this amount when `provincial_claim_basic` is on.
     pub basic_amount: Decimal,
     /// Rate of the deduction for workers, H.
     pub worker_deduction_rate: Decimal,
