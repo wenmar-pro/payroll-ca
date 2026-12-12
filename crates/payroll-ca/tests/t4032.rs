@@ -1,16 +1,24 @@
 //! Checks the engine against CRA's T4032 payroll deductions tables (`cases/t4032/`).
 //!
 //! A table row holds the tax for an income range under claim codes 0 to 10. CRA computes
-//! it at the middle of the range, with CPP and EI for that pay and nothing year-to-date,
-//! and rounds it to the nearest 5 cents; so does this test. The tables effective
-//! 2026-01-01 are checked at a July 2026 pay date: the 123rd edition changed only BC, NL
-//! and PE, so their federal and Ontario figures are the same.
+//! it at the middle of the range and rounds it to the nearest 5 cents; so does this test,
+//! within two nickels (see below). The tables effective 2026-01-01 are checked at a July
+//! 2026 pay date: the 123rd edition changed only BC, NL and PE, so their federal and
+//! Ontario figures are the same.
+//!
+//! The tables are built on a year of the same pay, so the test models that year to the
+//! caps (CPP maximum, CPP2 band, EI maximum) through the year-to-date inputs, and it
+//! applies the BPAF phase-out to the federal claim (T4127 Chapter 2). Amounts must then
+//! agree within 10 cents a pay: the tables' federal amounts run $0.24-$0.66 a year above
+//! the formula method by a cause not in T4127, and annual-versus-per-pay rounding flips
+//! some nickels. See `cases/t4032/README.md`.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
+use payroll_ca::rates::rate_set_for;
 use payroll_ca::{Pay, Province, calculate};
 use rust_decimal::{Decimal, RoundingStrategy, dec};
 
@@ -47,9 +55,10 @@ fn nickel(x: Decimal) -> Decimal {
 }
 
 #[test]
-#[ignore = "the tables are built on annual CPP/CPP2 amounts; see cases/t4032/README.md"]
 fn every_t4032_row_matches_the_engine() {
     let claims = claims();
+    let pay_date = NaiveDate::from_ymd_opt(2026, 7, 15).expect("date");
+    let rates = rate_set_for(pay_date).expect("edition");
     let mut checked = 0;
     let mut failures = Vec::new();
     let mut files: Vec<PathBuf> = fs::read_dir(dir())
@@ -71,11 +80,19 @@ fn every_t4032_row_matches_the_engine() {
             let from: Decimal = f[3].parse().expect("from");
             let to: Decimal = f[4].parse().expect("to");
             let pay = (from + to) / dec!(2);
+            let p = Decimal::from(periods);
+            let annual = pay * p;
+            let cpp2_annual = (rates.cpp.second_rate
+                * (annual - rates.cpp.ympe).clamp(Decimal::ZERO, rates.cpp.yampe - rates.cpp.ympe))
+            .min(rates.cpp.max_second);
             for code in 0..=10usize {
                 let expected: Decimal = f[5 + code].parse().expect("amount");
                 let claim = |t: &str| claims[&(f[0].to_string(), t.to_string(), code)];
-                let d = calculate(&Pay {
-                    pay_date: NaiveDate::from_ymd_opt(2026, 7, 15).expect("date"),
+                // A year of the same pay, modelled through the year-to-date inputs:
+                // at an annual income at a cap, the year's remaining CPP, CPP2 or EI
+                // for this pay is the annual maximum divided by the periods.
+                let mut modelled = Pay {
+                    pay_date,
                     province,
                     periods_per_year: periods,
                     gross_taxable: pay,
@@ -83,10 +100,26 @@ fn every_t4032_row_matches_the_engine() {
                     insurable: pay,
                     federal_claim: claim("federal"),
                     provincial_claim: claim("provincial"),
-                    ytd_cpp_base_and_first: Decimal::ZERO,
-                    ytd_cpp2: Decimal::ZERO,
-                    ytd_ei: Decimal::ZERO,
-                    ytd_pensionable: Decimal::ZERO,
+                    ytd_cpp_base_and_first: if annual >= rates.cpp.ympe {
+                        rates.cpp.max_total - rates.cpp.max_total / p
+                    } else {
+                        Decimal::ZERO
+                    },
+                    ytd_cpp2: if cpp2_annual > Decimal::ZERO {
+                        rates.cpp.max_second - cpp2_annual / p
+                    } else {
+                        Decimal::ZERO
+                    },
+                    ytd_ei: if annual >= rates.ei.max_insurable {
+                        rates.ei.max_employee - rates.ei.max_employee / p
+                    } else {
+                        Decimal::ZERO
+                    },
+                    ytd_pensionable: if cpp2_annual > Decimal::ZERO {
+                        rates.cpp.ympe
+                    } else {
+                        Decimal::ZERO
+                    },
                     cpp_exempt: false,
                     ei_exempt: false,
                     birth_date: None,
@@ -103,15 +136,30 @@ fn every_t4032_row_matches_the_engine() {
                     qpip_earnings: None,
                     quebec_deductions: dec!(0),
                     quebec_additional_tax: dec!(0),
-                })
-                .expect("calculates");
+                };
+                let mut d = calculate(&modelled).expect("calculates");
+                // The tables apply the BPAF phase-out (T4127 Chapter 2) to the federal
+                // claim: at net income A its basic part is BPAF(A), not the claim-code
+                // amount. Re-run with the phased-out claim when it applies.
+                let a = d
+                    .factors
+                    .iter()
+                    .find(|(k, _)| k == "A")
+                    .map(|(_, v)| *v)
+                    .expect("factor A");
+                let shortfall = rates.bpaf.max - rates.federal_basic_personal_amount(a);
+                if shortfall > Decimal::ZERO && modelled.federal_claim > Decimal::ZERO {
+                    modelled.federal_claim =
+                        (modelled.federal_claim - shortfall).max(Decimal::ZERO);
+                    d = calculate(&modelled).expect("calculates");
+                }
                 let got = nickel(if table == "federal" {
                     d.federal_tax
                 } else {
                     d.provincial_tax
                 });
                 checked += 1;
-                if got != expected {
+                if (got - expected).abs() > dec!(0.10) {
                     failures.push(format!(
                         "{}:{}: {table} {periods}pp {from}-{to} CC{code}: got {got}, table {expected}",
                         path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
@@ -124,7 +172,7 @@ fn every_t4032_row_matches_the_engine() {
     assert!(checked > 0, "no T4032 rows found");
     assert!(
         failures.is_empty(),
-        "{} of {checked} table amounts differ:\n{}",
+        "{} of {checked} table amounts differ by over 10 cents:\n{}",
         failures.len(),
         failures
             .iter()

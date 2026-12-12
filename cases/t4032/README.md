@@ -12,17 +12,23 @@ edition the tables belong to (`123` for the 2026 tables), or the newest edition 
 
 CRA computes a row at the middle of its range and rounds it to the nearest 5 cents.
 
-## Status: not yet a passing check
+## Status: passing, within 10 cents a pay
 
-`tests/t4032.rs` (ignored) compares the engine with every amount. On Ontario 2026 it agrees with
-14,690 of 33,792. Two differences remain:
+`tests/t4032.rs` compares the engine with every amount (Ontario 2026: 33,792 amounts). The
+test models the table method in the test (not in the engine, which matches PDOC):
 
-1. **Annual income above the YMPE.** The tables are built on a year of the same pay, so they
-   include CPP2 and cap the CPP additional deduction (F5) at the yearly maximums. The engine
-   follows the T4127 per-pay formula with no year-to-date, as PDOC does, so it has no CPP2 on that
-   pay and no cap. Provincial amounts differ by up to $24 a month at $250,000 a year.
-2. **A federal bias of 2.5 to 4.5 cents** below the YMPE, where the table is always the higher.
-   Cause not found yet.
+1. **A year of the same pay.** The tables are built on a year of the same pay, so they include
+   CPP2 and cap CPP, CPP2 and EI at the yearly maximums. The test models that year through the
+   engine's year-to-date inputs: at an annual income at a cap, the pay's CPP, CPP2 or EI is the
+   annual maximum divided by the periods. With no year-to-date (the first pay of a year) the
+   engine has no CPP2 on a pay below the YMPE and no caps, and provincial amounts at
+   $250,000 a year differ by up to $24 a month.
+2. **The BPAF phase-out on the federal claim.** Above net income $181,440 the tables reduce
+   the basic part of every claim code by the BPAF shortfall (to $227.22 a year at the top
+   rate). The test computes A from a first calculation and re-runs with the phased-out claim.
 
-Enabling the test needs the table method modelled in the test (not in the engine, which matches
-PDOC).
+Amounts must then agree within 10 cents a pay (two nickels). Measured against the formula
+method, the tables' federal amounts run $0.24-$0.66 a year above it below the YMPE, stepping
+at taxable incomes of $36,000 and $48,000, by a cause not in the T4127 text; annual-versus-
+per-pay rounding also flips some nickels (102 provincial amounts by one nickel). Without the
+modelling above, 19,112 of the 33,792 amounts differ.
