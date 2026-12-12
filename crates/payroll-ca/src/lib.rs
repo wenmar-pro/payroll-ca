@@ -225,7 +225,9 @@ pub struct Deductions {
 }
 
 /// Errors from parsing a province or calculating a pay.
+/// New variants may be added; match with a wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// No longer returned: Quebec income tax is calculated. Kept so that code matching on it
     /// still compiles.
