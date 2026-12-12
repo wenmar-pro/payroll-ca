@@ -136,6 +136,8 @@ fn every_t4032_row_matches_the_engine() {
                     qpip_earnings: None,
                     quebec_deductions: dec!(0),
                     quebec_additional_tax: dec!(0),
+                    federal_claim_basic: false,
+                    provincial_claim_basic: false,
                 };
                 let mut d = calculate(&modelled).expect("calculates");
                 // The tables apply the BPAF phase-out (T4127 Chapter 2) to the federal

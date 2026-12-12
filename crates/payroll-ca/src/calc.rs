@@ -139,10 +139,14 @@ fn quebec_tax(q: &QuebecRates, pay: &Pay, p: Decimal, csa: Decimal, f: &mut Fact
     let bracket = q.bracket_for(income);
     f.put("Q:T", bracket.rate);
     f.put("Q:K", bracket.constant);
+    let claim = if pay.provincial_claim_basic {
+        q.basic_amount
+    } else {
+        pay.provincial_claim
+    };
     let e = f.put(
         "Q:E",
-        pay.provincial_claim
-            .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero),
+        claim.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero),
     );
     let y = f.put(
         "Q:Y",
@@ -523,6 +527,8 @@ fn federal_and_provincial(
         gross_annual,
     } = v;
     let quebec = pay.province == Province::QC;
+    // NI = A + HD: the net income at which BPAF/BPAMB/BPAYT phase out.
+    let ni = a + pay.prescribed_zone;
 
     // Step 2: federal T3.
     let fed = &rates.federal;
@@ -530,7 +536,12 @@ fn federal_and_provincial(
     let fb = fed.bracket_for(a);
     f.tagged("R", tag, fb.rate);
     f.tagged("K", tag, fb.constant);
-    let k1 = f.tagged("K1", tag, cents(low_f * pay.federal_claim));
+    let tc = if pay.federal_claim_basic {
+        f.tagged("BPAF", tag, rates.federal_basic_personal_amount(ni))
+    } else {
+        pay.federal_claim
+    };
+    let k1 = f.tagged("K1", tag, cents(low_f * tc));
     let k2 = f.tagged(
         if quebec { "K2Q" } else { "K2" },
         tag,
@@ -561,7 +572,16 @@ fn federal_and_provincial(
     let pb = jur_p.bracket_for(a);
     f.tagged("V", tag, pb.rate);
     f.tagged("KP", tag, pb.constant);
-    let k1p = f.tagged("K1P", tag, cents(low_p * pay.provincial_claim));
+    let tcp = if pay.provincial_claim_basic {
+        match pay.province {
+            Province::MB => f.tagged("BPAMB", tag, rates.manitoba_basic_personal_amount(ni)),
+            Province::YT => f.tagged("BPAYT", tag, rates.federal_basic_personal_amount(ni)),
+            _ => f.tagged("TCP", tag, jur_p.basic_amount),
+        }
+    } else {
+        pay.provincial_claim
+    };
+    let k1p = f.tagged("K1P", tag, cents(low_p * tcp));
     let k2p = f.tagged(
         "K2P",
         tag,

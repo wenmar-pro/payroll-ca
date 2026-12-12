@@ -85,6 +85,8 @@ fn parse_row(line: &str) -> Result<(Pay, Expected), String> {
         qpip_earnings: None,
         quebec_deductions: dec!(0),
         quebec_additional_tax: dec!(0),
+        federal_claim_basic: false,
+        provincial_claim_basic: false,
     };
     let expected = Expected {
         federal: amount(f[17])?,

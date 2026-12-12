@@ -102,7 +102,9 @@ const deductions = calculate({
   ytd_qpip_employer: "0.00",       // A7: Quebec only, employer QPIP earlier this year
   qpip_earnings: null,             // S4: Quebec only; null means insurable
   quebec_deductions: "0.00",       // J: Quebec only, annual TP-1015.3-V line 19
-  quebec_additional_tax: "0.00"    // L: Quebec only, additional Quebec tax per pay
+  quebec_additional_tax: "0.00",   // L: Quebec only, additional Quebec tax per pay
+  federal_claim_basic: false,      // no federal TD1: TC = BPAF at NI (federal_claim ignored)
+  provincial_claim_basic: false    // no provincial TD1: TCP = basic amount, BPAMB, BPAYT
 });
 
 deductions.federal_tax;   // decimal string
@@ -207,6 +209,10 @@ Fields added in a later version start at zero in `Pay::new`.
 
 `federal_tax`, `provincial_tax` and `total_tax` are per pay. `total_tax` is `federal_tax`
 plus `provincial_tax` plus `additional_tax`.
+
+With no TD1 on file, set `federal_claim_basic` and `provincial_claim_basic` instead of
+claims: TC is BPAF at net income, TCP the province's basic personal amount (BPAMB and BPAYT
+at net income in Manitoba and Yukon; Revenu Québec's basic amount for E in Quebec).
 
 ## Rounding
 

@@ -81,11 +81,12 @@ pub struct Pay {
     pub pensionable: Decimal,
     /// IE: insurable earnings for this pay.
     pub insurable: Decimal,
-    /// TC: federal total claim amount from Form TD1 (claim code amount or BPAF).
+    /// TC: federal total claim amount from Form TD1 (claim code amount or BPAF); see
+    /// `federal_claim_basic`.
     pub federal_claim: Decimal,
     /// TCP: provincial or territorial total claim amount from the provincial TD1. In Quebec,
     /// E: the value of personal tax credits on Form TP-1015.3-V, rounded to the dollar
-    /// (half up).
+    /// (half up); see `provincial_claim_basic`.
     pub provincial_claim: Decimal,
     /// D: CPP base and first additional contributions withheld earlier this year. In Quebec,
     /// DQ: the QPP base and first additional contributions.
@@ -152,6 +153,15 @@ pub struct Pay {
     /// TP-1017-V. Quebec only.
     #[serde(default)]
     pub quebec_additional_tax: Decimal,
+    /// No federal TD1 on file: TC is BPAF at net income NI = A + HD (T4127 Chapter 2), and
+    /// `federal_claim` is ignored.
+    #[serde(default)]
+    pub federal_claim_basic: bool,
+    /// No provincial or territorial TD1 on file: TCP is the basic personal amount (Table
+    /// 8.2), BPAMB at NI in Manitoba, BPAYT at NI in Yukon; in Quebec E is Revenu Québec's
+    /// basic personal amount. `provincial_claim` is ignored.
+    #[serde(default)]
+    pub provincial_claim_basic: bool,
 }
 
 impl Pay {
@@ -188,6 +198,8 @@ impl Pay {
             qpip_earnings: None,
             quebec_deductions: Decimal::ZERO,
             quebec_additional_tax: Decimal::ZERO,
+            federal_claim_basic: false,
+            provincial_claim_basic: false,
         }
     }
 }

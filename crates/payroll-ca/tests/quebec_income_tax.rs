@@ -57,6 +57,8 @@ fn first_pays() -> Pay {
         qpip_earnings: None,
         quebec_deductions: dec!(0),
         quebec_additional_tax: dec!(0),
+        federal_claim_basic: false,
+        provincial_claim_basic: false,
     }
 }
 
