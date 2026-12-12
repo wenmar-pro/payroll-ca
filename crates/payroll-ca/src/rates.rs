@@ -77,6 +77,10 @@ pub struct Jurisdiction {
     /// Basic personal amount (Table 8.2) used when no TD1 is on file. Informational
     /// for callers; the calculation uses `Pay::federal_claim` / `provincial_claim`.
     pub basic_amount: Decimal,
+    /// Table 8.2's "Index rate" of the edition's year: the rate that took last year's
+    /// personal amounts to this year's (T4127 Chapter 2, Option 1 indexing). `None` where the
+    /// table shows "–" (no indexing).
+    pub index_rate: Option<Decimal>,
     /// Canada employment amount (CEA), where the jurisdiction has one (federal, Yukon).
     pub cea: Option<Decimal>,
     pub reduction: Reduction,

@@ -2,6 +2,7 @@
 //! Option 1 (the regular method), for pay dates from 2026-07-01 to 2027-12-31: the 123rd
 //! edition (2026-07-01 to 2026-12-31) and the 124th edition (2027-01-01 to 2027-12-31).
 //! The pay date selects the edition.
+//! [`index_claim`] indexes a last-year TD1 claim to this year (T4127 Chapter 2).
 //!
 //! Quebec: [`calculate`] gives the federal tax, QPP, QPP2, EI at the Quebec rate, QPIP and
 //! Quebec income tax (Revenu Québec's TP-1015.F-V, regular payments). The Quebec income tax
@@ -13,8 +14,8 @@
 
 use std::fmt;
 
-use chrono::NaiveDate;
-use rust_decimal::Decimal;
+use chrono::{Datelike, NaiveDate};
+use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 
 mod calc;
@@ -293,4 +294,55 @@ pub fn calculate(pay: &Pay) -> Result<Deductions, Error> {
 pub fn calculate_federal(pay: &Pay) -> Result<Deductions, Error> {
     let rates = rates::rate_set_for(pay.pay_date)?;
     calc::run(rates, pay, false)
+}
+
+/// Index a TD1 claim of year `year - 1` to year `year` (T4127 Chapter 2, Option 1: the
+/// indexing worksheet). `province: None` indexes the federal claim TC; `Some(p)` the
+/// provincial or territorial claim TCP. `non_indexed` is line 2 of the worksheet (pension
+/// income amount, tuition, education amounts): it is kept as it is.
+///
+/// Result: `round((claim − non_indexed) × (1 + rate)) + non_indexed`, rounded to the dollar
+/// half up, with the index rate of Table 8.2 of the edition whose year is `year`.
+/// - No indexing in the jurisdiction that year (Table 8.2 "–"): `claim` unchanged.
+/// - Ontario: all credits are indexed, so `non_indexed` is ignored (footnote * of line 2).
+/// - Quebec: TCP is Revenu Québec's TP-1015.3-V amount, which T4127 does not index: `claim`
+///   unchanged.
+/// - `year` without an edition: `Error::DateOutOfRange`; `non_indexed > claim` or a negative
+///   amount: `Error::InvalidPay`.
+pub fn index_claim(
+    claim: Decimal,
+    non_indexed: Decimal,
+    province: Option<Province>,
+    year: i32,
+) -> Result<Decimal, Error> {
+    if claim < Decimal::ZERO || non_indexed < Decimal::ZERO {
+        return Err(Error::InvalidPay(
+            "a claim and its non-indexed part must not be negative".to_string(),
+        ));
+    }
+    if non_indexed > claim {
+        return Err(Error::InvalidPay(format!(
+            "the non-indexed amount {non_indexed} is more than the claim {claim}"
+        )));
+    }
+    let all = rates::editions();
+    let Some(set) = all.iter().find(|s| s.effective.year() == year) else {
+        return Err(Error::DateOutOfRange {
+            date: NaiveDate::from_ymd_opt(year, 1, 1).unwrap_or(all[0].effective),
+            effective: all[0].effective,
+            valid_until: all[all.len() - 1].valid_until,
+        });
+    };
+    let (rate, non_indexed) = match province {
+        None => (set.federal.index_rate, non_indexed),
+        Some(Province::QC) => return Ok(claim),
+        Some(Province::ON) => (set.province(Province::ON).index_rate, Decimal::ZERO),
+        Some(p) => (set.province(p).index_rate, non_indexed),
+    };
+    let Some(rate) = rate else {
+        return Ok(claim);
+    };
+    let indexed = ((claim - non_indexed) * (Decimal::ONE + rate))
+        .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+    Ok(indexed + non_indexed)
 }

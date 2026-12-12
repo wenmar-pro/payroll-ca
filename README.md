@@ -149,9 +149,12 @@ The same JSON shape is what the Rust `Pay` and `Deductions` types serialize to.
   with no regular pay annualizes I = 0 (T4127 says to use the most recent I; pass the bonus
   with a regular pay). Claim code E is not represented; pass the claim amounts instead of
   codes.
-- **Indexing claims at the new year.** A TD1 claim from an earlier year is the caller's to
-  index (T4127 Chapter 2, Option 1 indexing) or to replace with a new TD1; the crate uses the
-  claim amounts it is given.
+- **Indexing claims at the new year.** `index_claim(claim, non_indexed, province, year)` runs
+  T4127's Chapter 2 indexing worksheet with Table 8.2's index rate for `year` (`province: None`
+  for the federal claim). BC (2027), Manitoba and PEI are not indexed and Quebec's claim is
+  Revenu Québec's: the claim comes back unchanged. The worksheet rounds the indexed claim, so it
+  can differ by a dollar from CRA's published basic amount. Which claims to index, and when, is
+  the caller's.
 - **Results are not guaranteed.** The formulas are approved by CRA, but the calculation is
   this crate's implementation of them. The employer remains liable to CRA for the amounts it
   deducts and remits. Check results against CRA's Payroll Deductions Online Calculator

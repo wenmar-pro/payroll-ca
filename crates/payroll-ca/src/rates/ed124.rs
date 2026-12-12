@@ -27,6 +27,7 @@
 //!   is the full-year 5.60% (6.14% in July 2026 was a prorated rate).
 //! - Newfoundland and Labrador: BPA 15,495.
 //! - Prince Edward Island: top rate is the full-year 20% (21% in July 2026 was prorated).
+//! - Index rates (Table 8.2): BC paused, so `None`.
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -46,10 +47,11 @@ fn br(threshold: Decimal, rate: Decimal, constant: Decimal) -> Bracket {
     }
 }
 
-fn jur(brackets: Vec<Bracket>, basic_amount: Decimal) -> Jurisdiction {
+fn jur(brackets: Vec<Bracket>, basic_amount: Decimal, index_rate: Option<Decimal>) -> Jurisdiction {
     Jurisdiction {
         brackets,
         basic_amount,
+        index_rate,
         cea: None,
         reduction: Reduction::None,
         surtax: None,
@@ -61,6 +63,7 @@ fn jur(brackets: Vec<Bracket>, basic_amount: Decimal) -> Jurisdiction {
 pub fn rate_set() -> RateSet {
     // Federal: Table 8.1 row "Federal" (A, R, K); BPAF maximum 16,879 (Chapter 2;
     // Table 8.9 claim code 1) and CEA 1,540 (Table 8.2).
+    // Index rate 0.026: Table 8.2, t4127-124.txt line 1537.
     let mut federal = jur(
         vec![
             br(dec!(0), dec!(0.14), dec!(0)),
@@ -70,12 +73,15 @@ pub fn rate_set() -> RateSet {
             br(dec!(265203), dec!(0.33), dec!(26701)),
         ],
         dec!(16879),
+        Some(dec!(0.026)),
     );
     federal.cea = Some(dec!(1540));
 
     let mut provinces = Vec::new();
 
     // Alberta: K5P = ((K1P + K2P) − 4,993.92) × 0.25 (Step 5, Alberta).
+    // Index rate 0.020 (footnote *: the lower of the CPI and 2.0%): Table 8.2,
+    // t4127-124.txt line 1538.
     let mut ab = jur(
         vec![
             br(dec!(0), dec!(0.08), dec!(0)),
@@ -86,6 +92,7 @@ pub fn rate_set() -> RateSet {
             br(dec!(377625), dec!(0.15), dec!(12577)),
         ],
         dec!(23225),
+        Some(dec!(0.020)),
     );
     ab.supplemental = Some(Supplemental {
         threshold: dec!(4993.92),
@@ -95,6 +102,8 @@ pub fn rate_set() -> RateSet {
 
     // British Columbia: S (Step 5, British Columbia): 690, phased out from 25,570 at 3.56%
     // to 44,952; S2 690 in Table 8.2.
+    // Index rate None ("–"; indexation paused 2027 to 2030, line 198): Table 8.2,
+    // t4127-124.txt line 1539.
     let mut bc = jur(
         vec![
             br(dec!(0), dec!(0.056), dec!(0)),
@@ -106,6 +115,7 @@ pub fn rate_set() -> RateSet {
             br(dec!(265545), dec!(0.205), dec!(23156)),
         ],
         dec!(13216),
+        None,
     );
     bc.reduction = Reduction::BritishColumbia {
         s2: dec!(690),
@@ -116,6 +126,7 @@ pub fn rate_set() -> RateSet {
     provinces.push((Province::BC, bc));
 
     // Manitoba: not indexed; BPAMB maximum 15,780 (Chapter 2).
+    // Index rate None ("–"): Table 8.2, t4127-124.txt line 1540.
     provinces.push((
         Province::MB,
         jur(
@@ -125,9 +136,11 @@ pub fn rate_set() -> RateSet {
                 br(dec!(100000), dec!(0.174), dec!(5567)),
             ],
             dec!(15780),
+            None,
         ),
     ));
 
+    // Index rate 0.026: Table 8.2, t4127-124.txt line 1541.
     provinces.push((
         Province::NB,
         jur(
@@ -138,9 +151,11 @@ pub fn rate_set() -> RateSet {
                 br(dec!(198902), dec!(0.195), dec!(11579)),
             ],
             dec!(14019),
+            Some(dec!(0.026)),
         ),
     ));
 
+    // Index rate 0.033: Table 8.2, t4127-124.txt line 1542.
     provinces.push((
         Province::NL,
         jur(
@@ -155,9 +170,11 @@ pub fn rate_set() -> RateSet {
                 br(dec!(1178938), dec!(0.218), dec!(23576)),
             ],
             dec!(15495),
+            Some(dec!(0.033)),
         ),
     ));
 
+    // Index rate 0.035: Table 8.2, t4127-124.txt line 1543.
     provinces.push((
         Province::NS,
         jur(
@@ -169,9 +186,11 @@ pub fn rate_set() -> RateSet {
                 br(dec!(162624), dec!(0.21), dec!(9608)),
             ],
             dec!(12350),
+            Some(dec!(0.035)),
         ),
     ));
 
+    // Index rate 0.026: Table 8.2, t4127-124.txt line 1544.
     provinces.push((
         Province::NT,
         jur(
@@ -182,9 +201,11 @@ pub fn rate_set() -> RateSet {
                 br(dec!(176827), dec!(0.1405), dec!(8655)),
             ],
             dec!(18672),
+            Some(dec!(0.026)),
         ),
     ));
 
+    // Index rate 0.026: Table 8.2, t4127-124.txt line 1545.
     provinces.push((
         Province::NU,
         jur(
@@ -195,11 +216,13 @@ pub fn rate_set() -> RateSet {
                 br(dec!(186156), dec!(0.115), dec!(8662)),
             ],
             dec!(20170),
+            Some(dec!(0.026)),
         ),
     ));
 
     // Ontario: surtax V1 (Table 8.2, T4 to V1 5,940 / 7,603; rates 0.20 / 0.36) and the
     // tax reduction S with S2 = 306 (Table 8.2). OHP bands V2 are in `ohp` below.
+    // Index rate 0.021: Table 8.2, t4127-124.txt line 1547.
     let mut on = jur(
         vec![
             br(dec!(0), dec!(0.0505), dec!(0)),
@@ -209,6 +232,7 @@ pub fn rate_set() -> RateSet {
             br(dec!(220000), dec!(0.1316), dec!(8168)),
         ],
         dec!(13261),
+        Some(dec!(0.021)),
     );
     on.surtax = Some(Surtax {
         first_threshold: dec!(5940),
@@ -220,6 +244,7 @@ pub fn rate_set() -> RateSet {
     provinces.push((Province::ON, on));
 
     // Prince Edward Island: not indexed; top bracket 20% from 200,000.
+    // Index rate None ("–"): Table 8.2, t4127-124.txt line 1549.
     provinces.push((
         Province::PE,
         jur(
@@ -232,9 +257,12 @@ pub fn rate_set() -> RateSet {
                 br(dec!(200000), dec!(0.20), dec!(8464)),
             ],
             dec!(15000),
+            None,
         ),
     ));
 
+    // Index rate 0.026 (footnote **: the basic amount also rises by $500, outside the
+    // worksheet): Table 8.2, t4127-124.txt line 1551.
     provinces.push((
         Province::SK,
         jur(
@@ -244,10 +272,12 @@ pub fn rate_set() -> RateSet {
                 br(dec!(159856), dec!(0.145), dec!(4316)),
             ],
             dec!(21411),
+            Some(dec!(0.026)),
         ),
     ));
 
     // Yukon: BPAYT mirrors the federal BPAF (Chapter 2); K4P uses the CEA (Step 5, Yukon).
+    // Index rate 0.026: Table 8.2, t4127-124.txt line 1552.
     let mut yt = jur(
         vec![
             br(dec!(0), dec!(0.064), dec!(0)),
@@ -257,6 +287,7 @@ pub fn rate_set() -> RateSet {
             br(dec!(500000), dec!(0.15), dec!(18380)),
         ],
         dec!(16879),
+        Some(dec!(0.026)),
     );
     yt.cea = Some(dec!(1540));
     provinces.push((Province::YT, yt));
