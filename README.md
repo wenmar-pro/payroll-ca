@@ -185,42 +185,22 @@ use chrono::NaiveDate;
 use payroll_ca::{Pay, Province, calculate};
 use rust_decimal::dec;
 
-let pay = Pay {
-    pay_date: NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
-    province: Province::parse("ON")?,
-    periods_per_year: 26,
-    gross_taxable: dec!(2400.00),
-    pensionable: dec!(2400.00),
-    insurable: dec!(2400.00),
-    federal_claim: dec!(16879.00),   // TC from TD1, or the claim code amount
-    provincial_claim: dec!(13261.00), // TCP from the provincial TD1
-    ytd_cpp_base_and_first: dec!(0),
-    ytd_cpp2: dec!(0),
-    ytd_ei: dec!(0),
-    ytd_pensionable: dec!(0),
-    cpp_exempt: false,
-    ei_exempt: false,
-    birth_date: None,
-    additional_tax: dec!(0),
-    rpp_rrsp: dec!(0),             // F: RPP/RRSP/PRPP/RCA deducted from this pay
-    support: dec!(0),              // F2: alimony or maintenance (pre-1997 document)
-    union_dues: dec!(0),           // U1: union dues
-    prescribed_zone: dec!(0),      // HD: annual prescribed-zone deduction (Form TD1)
-    bonus: dec!(0),                // B: non-periodic payment in this pay, taxed by the
-                                   // bonus method; not in gross_taxable, included in
-                                   // pensionable and insurable
-    ytd_bonus: dec!(0),            // B1: non-periodic payments earlier this year
-    ytd_bonus_cpp_additional: dec!(0), // F5BYTD: CPP additional deducted from ytd_bonus
-    ytd_qpip: dec!(0),             // A6: Quebec only, QPIP earlier this year
-    ytd_qpip_employer: dec!(0),    // A7: Quebec only, employer QPIP earlier this year
-    qpip_earnings: None,           // S4: Quebec only; None means insurable
-    quebec_deductions: dec!(0),    // J: Quebec only, annual TP-1015.3-V line 19
-    quebec_additional_tax: dec!(0), // L: Quebec only, additional Quebec tax per pay
-};
+let mut pay = Pay::new(
+    NaiveDate::from_ymd_opt(2027, 1, 15).unwrap(),
+    Province::parse("ON")?,
+    26,
+);
+pay.gross_taxable = dec!(2400.00);
+pay.pensionable = dec!(2400.00);
+pay.insurable = dec!(2400.00);
+pay.federal_claim = dec!(16879.00); // TC from TD1, or the claim code amount
+pay.provincial_claim = dec!(13261.00); // TCP from the provincial TD1
 let deductions = calculate(&pay)?;
 // federal_tax 217.49, provincial_tax 120.66, cpp 130.26, cpp2 0.00, ei 39.36
 // (worked by hand in tests/edition_124.rs)
 ```
+
+Fields added in a later version start at zero in `Pay::new`.
 
 `federal_tax`, `provincial_tax` and `total_tax` are per pay. `total_tax` is `federal_tax`
 plus `provincial_tax` plus `additional_tax`.
