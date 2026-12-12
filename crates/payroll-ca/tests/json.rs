@@ -85,3 +85,24 @@ fn an_unknown_province_code_is_rejected() {
     let json = r#"{"pay_date": "2026-08-14", "province": "QC"}"#;
     assert!(serde_json::from_str::<Pay>(json).is_err());
 }
+
+/// `Pay::new` is the literal with every amount zero, no exemption, no birth date: the same
+/// deductions as writing the fields out.
+#[test]
+fn pay_new_is_the_zero_pay() {
+    let mut built = Pay::new(
+        NaiveDate::from_ymd_opt(2026, 8, 14).unwrap(),
+        Province::ON,
+        26,
+    );
+    built.gross_taxable = dec!(2400.00);
+    built.pensionable = dec!(2400.00);
+    built.insurable = dec!(2400.00);
+    built.federal_claim = dec!(16452.00);
+    built.provincial_claim = dec!(12989.00);
+    assert_eq!(built, ontario_pay());
+    assert_eq!(
+        calculate(&built).unwrap(),
+        calculate(&ontario_pay()).unwrap()
+    );
+}

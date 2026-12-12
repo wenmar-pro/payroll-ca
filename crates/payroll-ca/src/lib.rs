@@ -153,6 +153,44 @@ pub struct Pay {
     pub quebec_additional_tax: Decimal,
 }
 
+impl Pay {
+    /// A pay with every amount zero, no exemption and no birth date: set the fields the pay
+    /// has. A field added to `Pay` later starts at zero here, so callers built on `new` keep
+    /// compiling.
+    pub fn new(pay_date: NaiveDate, province: Province, periods_per_year: u32) -> Pay {
+        Pay {
+            pay_date,
+            province,
+            periods_per_year,
+            gross_taxable: Decimal::ZERO,
+            pensionable: Decimal::ZERO,
+            insurable: Decimal::ZERO,
+            federal_claim: Decimal::ZERO,
+            provincial_claim: Decimal::ZERO,
+            ytd_cpp_base_and_first: Decimal::ZERO,
+            ytd_cpp2: Decimal::ZERO,
+            ytd_ei: Decimal::ZERO,
+            ytd_pensionable: Decimal::ZERO,
+            cpp_exempt: false,
+            ei_exempt: false,
+            birth_date: None,
+            additional_tax: Decimal::ZERO,
+            rpp_rrsp: Decimal::ZERO,
+            support: Decimal::ZERO,
+            union_dues: Decimal::ZERO,
+            prescribed_zone: Decimal::ZERO,
+            bonus: Decimal::ZERO,
+            ytd_bonus: Decimal::ZERO,
+            ytd_bonus_cpp_additional: Decimal::ZERO,
+            ytd_qpip: Decimal::ZERO,
+            ytd_qpip_employer: Decimal::ZERO,
+            qpip_earnings: None,
+            quebec_deductions: Decimal::ZERO,
+            quebec_additional_tax: Decimal::ZERO,
+        }
+    }
+}
+
 /// The deductions for one pay. `cpp` is the employee's base plus first additional CPP
 /// (C in T4127); `cpp2` is the second additional (C2). `total_tax` is `federal_tax` plus
 /// `provincial_tax` plus `Pay::additional_tax`.
